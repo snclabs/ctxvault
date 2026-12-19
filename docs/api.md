@@ -63,7 +63,8 @@ answered).
 | Method and path | Role | Description |
 |---|---|---|
 | `POST /v1/lookup` | read | Every context whose address map shares **at least one** address with the query |
-| `POST /v1/lookup?from=content` | read | The same, with any bytes as the query: they are split the way a stored context would be (`strategy`, `min`, `target`, `max` adjust it) and their addresses are looked up |
+| `POST /v1/lookup?from=content` | read | The same, with a context as the query: it is split the way a stored context would be (`strategy`, `min`, `target`, `max` adjust it) and also with the other strategies (paragraph, text, cdc), so contexts stored either way are found; all those addresses are looked up |
+| `GET /v1/contexts/{ns}/{id}/related` | read | Every **other** context sharing at least one address with a stored context, with content |
 | `GET /v1/chunks/{address}/contexts` | read | Every context that uses one address |
 
 ```json

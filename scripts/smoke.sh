@@ -72,6 +72,8 @@ check "$(python3 -c 'import json,sys; print(",".join(sorted(m["id"] for m in jso
 first=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refs"][7]["address"])' "$WORK/m1.json")
 "$BIN" lookup --address "$first" --namespace default >"$WORK/lookup2.json"
 check "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["count"])' "$WORK/lookup2.json")" 2 "lookup by one address"
+"$BIN" related default smoke >"$WORK/related.json"
+check "$(python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); print(",".join(m["id"] for m in r["matches"]), all("content" in m for m in r["matches"]))' "$WORK/related.json")" "smoke-copy True" "related contexts of a stored context, with content"
 "$BIN" rm default smoke-copy >/dev/null
 CTXVAULT_TOKEN=$(cat "$WORK/vault/secrets/admin.token") "$BIN" gc >"$WORK/gc.json"
 check "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["removed"])' "$WORK/gc.json")" 0 "gc keeps chunks still used by another context"

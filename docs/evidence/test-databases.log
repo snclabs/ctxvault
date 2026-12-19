@@ -1,7 +1,7 @@
-postgres on 55351
+postgres on 41627
 WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.
-mariadb on 58753
-redis on 44497
+mariadb on 35347
+redis on 56889
 ?   	github.com/snclabs/ctxvault/cmd/ctxvault	[no test files]
 === RUN   TestAddressesAndRanges
 --- PASS: TestAddressesAndRanges (0.00s)
@@ -46,9 +46,9 @@ ok  	github.com/snclabs/ctxvault/internal/access	0.003s
     contract_test.go:89: NOT RUN: set CTXVAULT_TEST_ELASTICSEARCH_DSN to run against a real server
 === RUN   TestBackendContract/elasticsearch/per_namespace
     contract_test.go:89: NOT RUN: set CTXVAULT_TEST_ELASTICSEARCH_DSN to run against a real server
---- PASS: TestBackendContract (0.09s)
-    --- PASS: TestBackendContract/sqlite (0.00s)
-    --- PASS: TestBackendContract/sqlite/per_namespace (0.00s)
+--- PASS: TestBackendContract (0.08s)
+    --- PASS: TestBackendContract/sqlite (0.01s)
+    --- PASS: TestBackendContract/sqlite/per_namespace (0.01s)
     --- PASS: TestBackendContract/postgres (0.02s)
     --- PASS: TestBackendContract/postgres/per_namespace (0.02s)
     --- PASS: TestBackendContract/mysql (0.01s)
@@ -57,8 +57,8 @@ ok  	github.com/snclabs/ctxvault/internal/access	0.003s
     --- SKIP: TestBackendContract/oracle/per_namespace (0.00s)
     --- SKIP: TestBackendContract/sqlserver (0.00s)
     --- SKIP: TestBackendContract/sqlserver/per_namespace (0.00s)
-    --- PASS: TestBackendContract/redis (0.01s)
-    --- PASS: TestBackendContract/redis/per_namespace (0.01s)
+    --- PASS: TestBackendContract/redis (0.00s)
+    --- PASS: TestBackendContract/redis/per_namespace (0.00s)
     --- SKIP: TestBackendContract/mongodb (0.00s)
     --- SKIP: TestBackendContract/mongodb/per_namespace (0.00s)
     --- SKIP: TestBackendContract/cassandra (0.00s)
@@ -86,13 +86,13 @@ ok  	github.com/snclabs/ctxvault/internal/access	0.003s
     contract_test.go:279: NOT RUN: set CTXVAULT_TEST_DYNAMODB_DSN
 === RUN   TestConcurrentWritersSameContext/elasticsearch
     contract_test.go:279: NOT RUN: set CTXVAULT_TEST_ELASTICSEARCH_DSN
---- PASS: TestConcurrentWritersSameContext (0.32s)
-    --- PASS: TestConcurrentWritersSameContext/sqlite (0.19s)
-    --- PASS: TestConcurrentWritersSameContext/postgres (0.07s)
-    --- PASS: TestConcurrentWritersSameContext/mysql (0.04s)
+--- PASS: TestConcurrentWritersSameContext (0.14s)
+    --- PASS: TestConcurrentWritersSameContext/sqlite (0.06s)
+    --- PASS: TestConcurrentWritersSameContext/postgres (0.03s)
+    --- PASS: TestConcurrentWritersSameContext/mysql (0.03s)
     --- SKIP: TestConcurrentWritersSameContext/oracle (0.00s)
     --- SKIP: TestConcurrentWritersSameContext/sqlserver (0.00s)
-    --- PASS: TestConcurrentWritersSameContext/redis (0.02s)
+    --- PASS: TestConcurrentWritersSameContext/redis (0.01s)
     --- SKIP: TestConcurrentWritersSameContext/mongodb (0.00s)
     --- SKIP: TestConcurrentWritersSameContext/cassandra (0.00s)
     --- SKIP: TestConcurrentWritersSameContext/dynamodb (0.00s)
@@ -112,25 +112,35 @@ ok  	github.com/snclabs/ctxvault/internal/access	0.003s
 === RUN   TestLookupAnyOverlap/postgres
 === RUN   TestLookupAnyOverlap/mysql
 === RUN   TestLookupAnyOverlap/redis
---- PASS: TestLookupAnyOverlap (0.14s)
-    --- PASS: TestLookupAnyOverlap/sqlite (0.02s)
-    --- PASS: TestLookupAnyOverlap/postgres (0.04s)
-    --- PASS: TestLookupAnyOverlap/mysql (0.05s)
-    --- PASS: TestLookupAnyOverlap/redis (0.03s)
+--- PASS: TestLookupAnyOverlap (0.06s)
+    --- PASS: TestLookupAnyOverlap/sqlite (0.01s)
+    --- PASS: TestLookupAnyOverlap/postgres (0.02s)
+    --- PASS: TestLookupAnyOverlap/mysql (0.02s)
+    --- PASS: TestLookupAnyOverlap/redis (0.01s)
 === RUN   TestChunkStoreHoldsOnlyChunks
---- PASS: TestChunkStoreHoldsOnlyChunks (0.01s)
+--- PASS: TestChunkStoreHoldsOnlyChunks (0.02s)
+=== RUN   TestRelatedContexts
+=== RUN   TestRelatedContexts/sqlite
+=== RUN   TestRelatedContexts/postgres
+=== RUN   TestRelatedContexts/mysql
+=== RUN   TestRelatedContexts/redis
+--- PASS: TestRelatedContexts (0.06s)
+    --- PASS: TestRelatedContexts/sqlite (0.01s)
+    --- PASS: TestRelatedContexts/postgres (0.02s)
+    --- PASS: TestRelatedContexts/mysql (0.02s)
+    --- PASS: TestRelatedContexts/redis (0.01s)
 === RUN   TestMoveToAnotherMachine
---- PASS: TestMoveToAnotherMachine (0.07s)
+--- PASS: TestMoveToAnotherMachine (0.09s)
 === RUN   TestStoreReadRestartAndPeers
---- PASS: TestStoreReadRestartAndPeers (0.05s)
+--- PASS: TestStoreReadRestartAndPeers (0.15s)
 === RUN   TestHTTPAndHTTPS
 --- PASS: TestHTTPAndHTTPS (0.01s)
 === RUN   TestLimits
 --- PASS: TestLimits (0.00s)
 === RUN   TestAccessAllowList
---- PASS: TestAccessAllowList (0.01s)
+--- PASS: TestAccessAllowList (0.00s)
 PASS
-ok  	github.com/snclabs/ctxvault/internal/app	0.744s
+ok  	github.com/snclabs/ctxvault/internal/app	0.640s
 ?   	github.com/snclabs/ctxvault/internal/backend	[no test files]
 ?   	github.com/snclabs/ctxvault/internal/backend/cassstore	[no test files]
 ?   	github.com/snclabs/ctxvault/internal/backend/dynamostore	[no test files]
@@ -140,21 +150,23 @@ ok  	github.com/snclabs/ctxvault/internal/app	0.744s
 ?   	github.com/snclabs/ctxvault/internal/backend/sqlstore	[no test files]
 ?   	github.com/snclabs/ctxvault/internal/bundle	[no test files]
 === RUN   TestLosslessAndBounded
---- PASS: TestLosslessAndBounded (0.04s)
+--- PASS: TestLosslessAndBounded (0.99s)
 === RUN   TestTextPrefersParagraphs
 --- PASS: TestTextPrefersParagraphs (0.00s)
 === RUN   TestCDCResistsShifts
 --- PASS: TestCDCResistsShifts (0.00s)
 === RUN   TestResolveAndNormalize
 --- PASS: TestResolveAndNormalize (0.00s)
+=== RUN   TestParagraphsAlignAcrossDocuments
+--- PASS: TestParagraphsAlignAcrossDocuments (0.00s)
 PASS
-ok  	github.com/snclabs/ctxvault/internal/chunker	0.050s
+ok  	github.com/snclabs/ctxvault/internal/chunker	0.999s
 === RUN   TestRoundTripAndSize
 --- PASS: TestRoundTripAndSize (0.01s)
 === RUN   TestRejectsBadInput
 --- PASS: TestRejectsBadInput (0.00s)
 PASS
-ok  	github.com/snclabs/ctxvault/internal/chunkmap	0.014s
+ok  	github.com/snclabs/ctxvault/internal/chunkmap	0.018s
 === RUN   TestPutGetDedupAndReopen
 --- PASS: TestPutGetDedupAndReopen (0.00s)
 === RUN   TestCorruptionIsDetected
@@ -162,7 +174,7 @@ ok  	github.com/snclabs/ctxvault/internal/chunkmap	0.014s
 === RUN   TestCapacityAndDelete
 --- PASS: TestCapacityAndDelete (0.00s)
 PASS
-ok  	github.com/snclabs/ctxvault/internal/chunkstore	0.002s
+ok  	github.com/snclabs/ctxvault/internal/chunkstore	0.003s
 === RUN   TestLoadOverridesAndSecrets
 --- PASS: TestLoadOverridesAndSecrets (0.00s)
 === RUN   TestCheckReportsProblems
@@ -174,7 +186,7 @@ ok  	github.com/snclabs/ctxvault/internal/chunkstore	0.002s
 === RUN   TestParseSize
 --- PASS: TestParseSize (0.00s)
 PASS
-ok  	github.com/snclabs/ctxvault/internal/config	0.003s
+ok  	github.com/snclabs/ctxvault/internal/config	0.002s
 ?   	github.com/snclabs/ctxvault/internal/metrics	[no test files]
 ?   	github.com/snclabs/ctxvault/internal/model	[no test files]
 === RUN   TestNamesFollowEachDatabase

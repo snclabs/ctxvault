@@ -2,6 +2,11 @@
 // the chunks are contiguous ranges of the input, so concatenating them in
 // order gives back the exact bytes.
 //
+//   - paragraph: every paragraph (text up to and including the blank lines
+//     after it) is its own chunk, whatever surrounds it, so the same
+//     paragraph has the same address in every context that contains it —
+//     which is what finding related contexts by shared addresses needs. A
+//     paragraph longer than the maximum is split at sentence ends.
 //   - text: cuts at the strongest boundary near the target size: a blank line
 //     or a heading first, then a line end, a sentence end, a space, and as a
 //     last resort any character boundary. Chunks follow paragraphs and
@@ -11,7 +16,7 @@
 //     edit and leaves the rest of the chunks, and their addresses, as they
 //     were. Suits binary data and large files that change in place.
 //   - fixed: equal-sized pieces.
-//   - auto: text for valid UTF-8 or a textual media type, cdc otherwise.
+//   - auto: paragraph for valid UTF-8 or a textual media type, cdc otherwise.
 package chunker
 
 import (
@@ -22,10 +27,11 @@ import (
 
 // Strategies.
 const (
-	Auto  = "auto"
-	Text  = "text"
-	CDC   = "cdc"
-	Fixed = "fixed"
+	Auto      = "auto"
+	Paragraph = "paragraph"
+	Text      = "text"
+	CDC       = "cdc"
+	Fixed     = "fixed"
 )
 
 // Hard bounds on chunk sizes.
@@ -50,6 +56,10 @@ func Defaults(strategy string) Options {
 		return Options{Strategy: CDC, Min: 2 << 10, Target: 8 << 10, Max: 64 << 10}
 	case Fixed:
 		return Options{Strategy: Fixed, Min: 8 << 10, Target: 8 << 10, Max: 8 << 10}
+	case Paragraph:
+		// Min is not a merge threshold here: a short paragraph is still a
+		// chunk of its own. Target and Max split over-long paragraphs.
+		return Options{Strategy: Paragraph, Min: MinChunk, Target: 4 << 10, Max: 16 << 10}
 	default:
 		return Options{Strategy: strategy, Min: 512, Target: 4 << 10, Max: 16 << 10}
 	}
@@ -61,9 +71,9 @@ func (o Options) Normalize() (Options, error) {
 		o.Strategy = Auto
 	}
 	switch o.Strategy {
-	case Auto, Text, CDC, Fixed:
+	case Auto, Paragraph, Text, CDC, Fixed:
 	default:
-		return o, fmt.Errorf("unknown chunking strategy %q (use auto, text, cdc or fixed)", o.Strategy)
+		return o, fmt.Errorf("unknown chunking strategy %q (use auto, paragraph, text, cdc or fixed)", o.Strategy)
 	}
 	d := Defaults(o.Strategy)
 	if o.Strategy == Fixed {
@@ -93,7 +103,7 @@ func Resolve(strategy, contentType string, data []byte) string {
 		return strategy
 	}
 	if textual(contentType) {
-		return Text
+		return Paragraph
 	}
 	sample := data
 	if len(sample) > 8<<10 {
@@ -104,7 +114,7 @@ func Resolve(strategy, contentType string, data []byte) string {
 		}
 	}
 	if utf8.Valid(sample) && !strings.ContainsRune(string(sample), 0) {
-		return Text
+		return Paragraph
 	}
 	return CDC
 }
@@ -134,6 +144,8 @@ func Split(data []byte, o Options) []int {
 		return nil
 	}
 	switch o.Strategy {
+	case Paragraph:
+		return splitParagraphs(data, o)
 	case Text:
 		return splitText(data, o)
 	case CDC:
@@ -151,6 +163,60 @@ func splitFixed(data []byte, size int) []int {
 		}
 		ends = append(ends, end)
 	}
+}
+
+// splitParagraphs ends a chunk after every blank-line run, so a chunk is one
+// paragraph with the blank lines that follow it. A paragraph longer than
+// Max is split inside, at the strongest boundaries near Target, starting
+// from its own first byte, so the split does not depend on what precedes it.
+func splitParagraphs(data []byte, o Options) []int {
+	var ends []int
+	start := 0
+	i := 0
+	for i < len(data) {
+		// Find the end of this paragraph: a newline followed by optional
+		// spaces and another newline, then any further blank lines.
+		j := i
+		end := -1
+		for j < len(data) {
+			if data[j] == '\n' {
+				k := j + 1
+				for k < len(data) && (data[k] == ' ' || data[k] == '\t' || data[k] == '\r') {
+					k++
+				}
+				if k < len(data) && data[k] == '\n' {
+					// Swallow the whole blank run.
+					for k < len(data) {
+						m := k
+						for m < len(data) && (data[m] == ' ' || data[m] == '\t' || data[m] == '\r') {
+							m++
+						}
+						if m < len(data) && data[m] == '\n' {
+							k = m + 1
+							continue
+						}
+						break
+					}
+					end = k
+					break
+				}
+			}
+			j++
+		}
+		if end < 0 {
+			end = len(data)
+		}
+		para := data[start:end]
+		if len(para) > o.Max {
+			for _, e := range splitText(para, o) {
+				ends = append(ends, start+e)
+			}
+		} else {
+			ends = append(ends, end)
+		}
+		start, i = end, end
+	}
+	return ends
 }
 
 // Boundary strength for text: a cut at position p ends the chunk with data[p-1].

@@ -141,7 +141,7 @@ func TestStoreReadRestartAndPeers(t *testing.T) {
 	var put putReply
 	json.Unmarshal(data, &put)
 	m := put.Manifest
-	if m.Strategy != "text" || len(m.Refs) < 5 || put.Backends["main"] != "ok" || m.Labels["lang"] != "ko" {
+	if m.Strategy != "paragraph" || len(m.Refs) < 5 || put.Backends["main"] != "ok" || m.Labels["lang"] != "ko" {
 		t.Fatalf("put reply: strategy %s refs %d backends %v", m.Strategy, len(m.Refs), put.Backends)
 	}
 

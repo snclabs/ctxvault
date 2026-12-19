@@ -55,6 +55,8 @@ Client (flags or CTXVAULT_URL, CTXVAULT_TOKEN, CTXVAULT_CA_FILE):
   ctxvault manifest NS ID
   ctxvault ls       NS [--after ID] [--limit N]
   ctxvault rm       NS ID
+  ctxvault related  NS ID [--namespace NS]... [--no-content]
+                    every other stored context sharing an address with NS/ID, with content
   ctxvault lookup   [--address A]... [--file F] [--namespace NS]... [--refs] [--no-content]
                     every context sharing at least one address with A... (or
                     with F, split the way it would be stored), with its content
@@ -95,7 +97,7 @@ func main() {
 		fmt.Println("ctxvault " + version.String())
 	case "export", "import":
 		err = transfer(cmd, args)
-	case "put", "get", "manifest", "ls", "rm", "backends", "gc", "lookup":
+	case "put", "get", "manifest", "ls", "rm", "backends", "gc", "lookup", "related":
 		err = client(cmd, args)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -606,6 +608,18 @@ func client(cmd string, args []string) error {
 		resp, err = cf.do(http.MethodDelete, "/v1/contexts/"+url.PathEscape(pos[0])+"/"+url.PathEscape(pos[1]), nil, "")
 	case "backends":
 		resp, err = cf.do(http.MethodGet, "/v1/backends", nil, "")
+	case "related":
+		if err := need(2, "NS ID [--namespace NS]... [--no-content]"); err != nil {
+			return err
+		}
+		q := url.Values{}
+		for _, n := range lookNS {
+			q.Add("namespace", n)
+		}
+		if *noContent {
+			q.Set("include_content", "false")
+		}
+		resp, err = cf.do(http.MethodGet, "/v1/contexts/"+url.PathEscape(pos[0])+"/"+url.PathEscape(pos[1])+"/related?"+q.Encode(), nil, "")
 	case "lookup":
 		if *file != "-" {
 			data, err := os.ReadFile(*file)

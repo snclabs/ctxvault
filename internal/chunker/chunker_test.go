@@ -56,7 +56,7 @@ func TestLosslessAndBounded(t *testing.T) {
 	rnd := make([]byte, 250_000)
 	rand.New(rand.NewSource(4)).Read(rnd)
 	inputs = append(inputs, rnd)
-	for _, strat := range []string{Text, CDC, Fixed} {
+	for _, strat := range []string{Paragraph, Text, CDC, Fixed} {
 		for i, in := range inputs {
 			o, _ := Options{Strategy: strat}.Normalize()
 			chunks := split(t, in, o)
@@ -67,10 +67,10 @@ func TestLosslessAndBounded(t *testing.T) {
 				if len(c) > o.Max {
 					t.Fatalf("%s input %d chunk %d: %d bytes > max %d", strat, i, j, len(c), o.Max)
 				}
-				if j < len(chunks)-1 && len(c) < o.Min {
+				if strat != Paragraph && j < len(chunks)-1 && len(c) < o.Min {
 					t.Fatalf("%s input %d chunk %d: %d bytes < min %d", strat, i, j, len(c), o.Min)
 				}
-				if strat == Text && utf8.Valid(in) && !utf8.Valid(c) {
+				if (strat == Text || strat == Paragraph) && utf8.Valid(in) && !utf8.Valid(c) {
 					t.Fatalf("text input %d chunk %d is not valid UTF-8: a character was cut", i, j)
 				}
 			}
@@ -129,11 +129,11 @@ func TestCDCResistsShifts(t *testing.T) {
 }
 
 func TestResolveAndNormalize(t *testing.T) {
-	if Resolve(Auto, "application/json", []byte{0xff}) != Text {
-		t.Fatal("a JSON media type should choose text")
+	if Resolve(Auto, "application/json", []byte{0xff}) != Paragraph {
+		t.Fatal("a JSON media type should choose paragraph")
 	}
-	if Resolve(Auto, "", []byte("plain words")) != Text {
-		t.Fatal("valid UTF-8 should choose text")
+	if Resolve(Auto, "", []byte("plain words")) != Paragraph {
+		t.Fatal("valid UTF-8 should choose paragraph")
 	}
 	if Resolve(Auto, "", []byte{0, 1, 2, 0xff}) != CDC {
 		t.Fatal("binary should choose cdc")
@@ -146,5 +146,41 @@ func TestResolveAndNormalize(t *testing.T) {
 	}
 	if Split(nil, Defaults(Text)) != nil {
 		t.Fatal("empty input should have no chunks")
+	}
+}
+
+// A paragraph is the same chunk wherever it appears: what comes before it
+// does not change its boundaries.
+func TestParagraphsAlignAcrossDocuments(t *testing.T) {
+	shared := "고객 데이터는 사내 서버 밖으로 반출할 수 없으며, 외부 시스템에는 식별자만 전달한다.\n\n"
+	docs := [][]byte{
+		[]byte("# 보안 정책 v3\n\n제1조 목적. 이 정책은 데이터 취급 기준을 정한다.\n\n" + shared + "제3조 보관 기간은 1년이다.\n"),
+		[]byte("RAG 설계 메모. 검색 대상 문서는 매일 새벽에 갱신하며 임베딩은 사내 GPU에서 만든다.\n\n" + shared),
+		[]byte(shared),
+		[]byte("짧음\n\n\n\n" + shared + "끝"),
+	}
+	o, _ := Options{Strategy: Paragraph}.Normalize()
+	for i, d := range docs {
+		found := false
+		for _, c := range split(t, d, o) {
+			if string(c) == shared {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("document %d: the shared paragraph is not a chunk of its own", i)
+		}
+	}
+	// Lossless with odd blank lines, CRLF and no trailing newline.
+	odd := []byte("a\r\n\r\nb\n \t\n\nc\nd\n\n\n\ne")
+	if got := split(t, odd, o); len(got) != 4 || string(got[1]) != "b\n \t\n\n" {
+		t.Fatalf("paragraphs of %q: %q", odd, got)
+	}
+	// An over-long paragraph is split inside, never beyond Max.
+	long := []byte(strings.Repeat("문장 하나. ", 5000))
+	for _, c := range split(t, long, o) {
+		if len(c) > o.Max {
+			t.Fatalf("chunk of %d bytes > max %d", len(c), o.Max)
+		}
 	}
 }

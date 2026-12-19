@@ -33,7 +33,7 @@ SQLite, Redis, MongoDB, Cassandra, DynamoDB, Elasticsearch 등을 지원합니�
 |---|---|
 | 긴 프롬프트·시스템 지시·도구 출력을 보관하는 LLM 애플리케이션 | 한 번 저장하고 ID로 정확한 바이트를 돌려주며, 반복되는 문단은 컨텍스트끼리 공유 |
 | 대화·에이전트 메모리 | 턴이나 메모리 블록 하나가 컨텍스트 하나. 네임스페이스별 목록·버전·삭제 |
-| RAG 문서 저장 | 문단·문장 경계를 따르는 텍스트 조각화. 지도는 DB에, 본문은 디스크에 |
+| RAG 문서 저장 | 문단 하나가 조각 하나 — 같은 문단은 어느 문서에서든 같은 주소. 지도는 DB에, 본문은 디스크에 |
 | 사용 DB가 정해진 조직 (Oracle, SQL Server 등) | 그 DB를 매핑에 쓰되 큰 데이터는 넣지 않음 |
 | 여러 노드 배포 | 노드마다 자기 조각을 보관하고, 없는 조각은 주소로 다른 노드에서 받아 검증 |
 
@@ -121,10 +121,17 @@ docker build --build-arg DRIVER_VERSIONS="postgres=v5.12.0" .
 
 ## 주소가 하나라도 겹치는 컨텍스트를 모두 조회
 
+컨텍스트로 저장하고, 컨텍스트로 조회하고, 결과도 컨텍스트로 받습니다.
+
 ```bash
+ctxvault put team policy --file policy.md                 # 컨텍스트 저장
+ctxvault lookup --file draft.md                           # 컨텍스트로 조회 → 관련 컨텍스트 전부
+ctxvault related team policy                              # 저장된 컨텍스트와 관련된 컨텍스트 전부
 ctxvault lookup --address cv1_7f3k… --address cv1_m9ad…   # 주소로 조회
-ctxvault lookup --file paragraph.md                       # 원문으로 조회 (저장할 때와 같은 방식으로 조각화)
 ```
+
+텍스트는 문단 하나를 조각 하나로 나눕니다. 그래서 같은 문단은 앞뒤에 무엇이 있든
+같은 주소를 갖고, 이것이 관련 컨텍스트를 이어 줍니다.
 
 `POST /v1/lookup`은 조회한 주소 중 **하나라도** 주소 묶음에 들어 있는 컨텍스트를
 **모두**, 컨텍스트 원문 그대로 돌려주고, 각 컨텍스트가 어떤 주소를 공유하는지도

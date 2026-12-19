@@ -6,6 +6,7 @@
 //	GET    /v1/contexts/{ns}/{id}           the bytes (Range and If-None-Match work)
 //	HEAD   /v1/contexts/{ns}/{id}           headers only
 //	GET    /v1/contexts/{ns}/{id}/manifest  head and chunk addresses as JSON
+//	GET    /v1/contexts/{ns}/{id}/related   every other context sharing an address with it, with content
 //	DELETE /v1/contexts/{ns}/{id}           remove the mapping
 //	GET    /v1/contexts/{ns}?after=&limit=  list heads in id order
 //	GET    /v1/chunks/{address}             one chunk held by this node
@@ -116,6 +117,7 @@ func (s *Server) routes() {
 	h("GET /v1/contexts/{ns}/{id}", RoleRead, s.getContext)
 	h("HEAD /v1/contexts/{ns}/{id}", RoleRead, s.getContext)
 	h("GET /v1/contexts/{ns}/{id}/manifest", RoleRead, s.getManifest)
+	h("GET /v1/contexts/{ns}/{id}/related", RoleRead, s.related)
 	h("DELETE /v1/contexts/{ns}/{id}", RoleWrite, s.deleteContext)
 	h("GET /v1/contexts/{ns}", RoleRead, s.listContexts)
 	h("GET /v1/chunks/{addr}", RoleRead, s.getChunk)
@@ -559,7 +561,7 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request, p *principal) {
 				*dst = n
 			}
 		}
-		addrs, err := s.v.AddressesOf(body, r.Header.Get("Content-Type"), co)
+		addrs, err := s.v.QueryAddresses(body, r.Header.Get("Content-Type"), co)
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -621,6 +623,22 @@ func (s *Server) writeMatches(ctx context.Context, w http.ResponseWriter, res *v
 		w.Write(b)
 	}
 	io.WriteString(w, "]}\n")
+}
+
+// related answers with every other context that shares at least one
+// address with a stored context, the contexts themselves included.
+func (s *Server) related(w http.ResponseWriter, r *http.Request, p *principal) {
+	q := r.URL.Query()
+	m, res, err := s.v.Related(r.Context(), r.PathValue("ns"), r.PathValue("id"), q["namespace"], q.Get("include_refs") == "true")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	addrs := make([]string, len(m.Refs))
+	for i, ref := range m.Refs {
+		addrs[i] = ref.Address
+	}
+	s.writeMatches(r.Context(), w, res, addrs, q.Get("include_content") != "false")
 }
 
 func (s *Server) chunkContexts(w http.ResponseWriter, r *http.Request, p *principal) {

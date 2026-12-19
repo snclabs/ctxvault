@@ -289,6 +289,70 @@ func (v *Vault) AddressesOf(data []byte, contentType string, req chunker.Options
 	return out, nil
 }
 
+// QueryAddresses returns the addresses to look up for a context given as a
+// query: the chunks it would get under the given options, and also under
+// every other strategy contexts may have been stored with (paragraph, text
+// and cdc with their default sizes), so that a context stored either way
+// is found. Addresses only ever match identical bytes, so the extra
+// strategies add reach, not false matches.
+func (v *Vault) QueryAddresses(data []byte, contentType string, req chunker.Options) ([]string, error) {
+	first, err := v.AddressesOf(data, contentType, req)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(first))
+	add := func(as []string) {
+		for _, a := range as {
+			if !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
+		}
+	}
+	add(first)
+	for _, st := range []string{chunker.Paragraph, chunker.Text, chunker.CDC} {
+		o := chunker.Defaults(st)
+		o, err := o.Normalize()
+		if err != nil {
+			continue
+		}
+		prev := 0
+		var as []string
+		for _, end := range chunker.Split(data, o) {
+			as = append(as, address.Of(data[prev:end]))
+			prev = end
+		}
+		add(as)
+	}
+	return out, nil
+}
+
+// Related returns every other context that shares at least one address
+// with the stored context ns/id.
+func (v *Vault) Related(ctx context.Context, ns, id string, namespaces []string, withRefs bool) (*model.Manifest, *LookupResult, error) {
+	m, _, err := v.Manifest(ctx, ns, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	addrs := make([]string, len(m.Refs))
+	for i, r := range m.Refs {
+		addrs[i] = r.Address
+	}
+	res, err := v.Lookup(ctx, addrs, namespaces, withRefs)
+	if err != nil {
+		return m, nil, err
+	}
+	kept := res.Matches[:0]
+	for _, x := range res.Matches {
+		if !(x.Namespace == ns && x.ID == id) {
+			kept = append(kept, x)
+		}
+	}
+	res.Matches = kept
+	return m, res, nil
+}
+
 // Match is a context that shares at least one address with a lookup.
 type Match struct {
 	model.Head

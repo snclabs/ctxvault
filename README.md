@@ -35,7 +35,7 @@ they are missing. Clients talk to it over HTTP or HTTPS.
 |---|---|
 | LLM applications that keep long prompts, system instructions or tool output | Stores them once, hands back the exact bytes by id, shares repeated paragraphs between contexts |
 | Conversation and agent memory | Each turn or memory block is a context; listing, versioning and deletion by namespace |
-| RAG document stores | Text chunking on paragraph and sentence boundaries; the database keeps the map, the disk keeps the text |
+| RAG document stores | One chunk per paragraph, so a paragraph has the same address in every document; the database keeps the map, the disk keeps the text |
 | Teams with a mandated database (Oracle, SQL Server, …) | Uses that database for the mapping without putting large payloads in it |
 | Multi-node deployments | Each node keeps its chunks; nodes fetch missing chunks from each other by address and verify them |
 
@@ -125,10 +125,18 @@ not create is refused rather than written to.
 
 ## Find every context that shares an address
 
+Contexts go in as contexts and come out as contexts:
+
 ```bash
+ctxvault put team policy --file policy.md                 # store a context
+ctxvault lookup --file draft.md                           # query with a context: every related context
+ctxvault related team policy                              # every context related to a stored one
 ctxvault lookup --address cv1_7f3k… --address cv1_m9ad…   # by addresses
-ctxvault lookup --file paragraph.md                       # by content, split as on store
 ```
+
+Text is split one paragraph per chunk, so the same paragraph has the same
+address wherever it appears, whatever surrounds it; that is what links
+related contexts.
 
 `POST /v1/lookup` returns **every** context whose address map contains at
 least one of the queried addresses — one shared address is enough — as the

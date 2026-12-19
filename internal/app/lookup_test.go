@@ -125,8 +125,12 @@ func TestLookupAnyOverlap(t *testing.T) {
 			resp, data := n.req("POST", "/v1/lookup?from=content&strategy=fixed&target=1024", readTok, append(block('4'), block('8')...))
 			var rc lookupReply
 			json.Unmarshal(data, &rc)
-			if resp.StatusCode != 200 || rc.ids() != "one/b" || len(rc.QueryAddresses) != 2 {
-				t.Fatalf("by content: %d %s", resp.StatusCode, data)
+			has := map[string]bool{}
+			for _, q := range rc.QueryAddresses {
+				has[q] = true
+			}
+			if resp.StatusCode != 200 || rc.ids() != "one/b" || !has[addr('4')] || !has[addr('8')] {
+				t.Fatalf("by content: %d %s", resp.StatusCode, rc.ids())
 			}
 			// One address, as a path.
 			resp, data = n.req("GET", "/v1/chunks/"+addr('6')+"/contexts", readTok, nil)
@@ -165,5 +169,81 @@ func TestChunkStoreHoldsOnlyChunks(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Stored as contexts, queried with a context, answered with contexts: a
+// paragraph shared by documents with different surroundings links them.
+func TestRelatedContexts(t *testing.T) {
+	shared := "고객 데이터는 사내 서버 밖으로 반출할 수 없으며, 외부 시스템에는 식별자만 전달한다.\n\n"
+	notes := "백업은 하루 두 번, 서로 다른 데이터센터 두 곳에 보관한다.\n\n"
+	docs := map[string]string{
+		"policy": "# 보안 정책 v3\n\n제1조 목적. 이 정책은 AI 서비스의 데이터 취급 기준을 정한다.\n\n" + shared + "제3조 보관 기간은 1년으로 한다.\n",
+		"rag":    "RAG 파이프라인 설계 메모. 검색 대상 문서는 매일 새벽에 갱신한다.\n\n" + shared + notes,
+		"minute": "회의록 2026-12-18. 데이터팀과 인프라팀 참석.\n\n" + notes + "다음 회의는 1월 둘째 주.",
+		"other":  "점심 메뉴 투표 결과: 김치찌개가 1위를 했다.\n\n다음 주에는 비빔밥.",
+	}
+	for _, kind := range []string{"sqlite", "postgres", "mysql", "redis"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			c := newConfig(t, filepath.Join(dir, "data"), filepath.Join(dir, "map", "m.db"))
+			if kind != "sqlite" {
+				dsn := os.Getenv("CTXVAULT_TEST_" + strings.ToUpper(kind) + "_DSN")
+				if dsn == "" {
+					t.Skipf("NOT RUN: set CTXVAULT_TEST_%s_DSN", strings.ToUpper(kind))
+				}
+				c.Mapping.Backends[0].Kind, c.Mapping.Backends[0].DSN, c.Mapping.Backends[0].Prefix = kind, dsn, randPrefix()
+			}
+			if fs := c.Check(KindOK); len(fs) > 0 {
+				t.Fatal(fs)
+			}
+			n := start(t, c)
+			defer n.stop()
+			for id, body := range docs {
+				if resp, data := n.req("PUT", "/v1/contexts/team/"+id, writeTok, []byte(body), "Content-Type", "text/markdown"); resp.StatusCode != 201 {
+					t.Fatalf("store %s: %d %s", id, resp.StatusCode, data)
+				}
+			}
+			// A context stored the old way (greedy text chunks) is still found
+			// by a query holding the same text.
+			legacy := "레거시 문서.\n\n" + shared
+			if resp, _ := n.req("PUT", "/v1/contexts/team/legacy?strategy=text", writeTok, []byte(legacy)); resp.StatusCode != 201 {
+				t.Fatal("store legacy")
+			}
+			decode := func(data []byte) lookupReply {
+				var r lookupReply
+				if err := json.Unmarshal(data, &r); err != nil {
+					t.Fatalf("reply: %v: %s", err, data)
+				}
+				return r
+			}
+			// Query with a new context that was never stored.
+			query := "새 계약서 초안. 아래 조항을 그대로 따른다.\n\n" + shared + "서명란."
+			resp, data := n.req("POST", "/v1/lookup?from=content", readTok, []byte(query), "Content-Type", "text/plain")
+			r := decode(data)
+			if resp.StatusCode != 200 || r.ids() != "team/policy,team/rag" {
+				t.Fatalf("query with a new context: %d %s", resp.StatusCode, r.ids())
+			}
+			for _, m := range r.Matches {
+				if m.Content == nil || *m.Content != docs[m.ID] {
+					t.Fatalf("result %s does not carry the stored context", m.ID)
+				}
+			}
+			// The same text as the legacy context finds it too.
+			_, data = n.req("POST", "/v1/lookup?from=content", readTok, []byte(legacy))
+			if r := decode(data); !strings.Contains(r.ids(), "team/legacy") {
+				t.Fatalf("legacy context not found: %s", r.ids())
+			}
+			// Related contexts of stored contexts, without themselves.
+			for id, want := range map[string]string{"policy": "team/rag", "rag": "team/minute,team/policy", "minute": "team/rag", "other": ""} {
+				resp, data := n.req("GET", "/v1/contexts/team/"+id+"/related", readTok, nil)
+				if r := decode(data); resp.StatusCode != 200 || r.ids() != want {
+					t.Fatalf("related to %s: %d %q, want %q", id, resp.StatusCode, r.ids(), want)
+				}
+			}
+			if resp, _ := n.req("GET", "/v1/contexts/team/none/related", readTok, nil); resp.StatusCode != 404 {
+				t.Fatalf("related to a missing context: %d", resp.StatusCode)
+			}
+		})
 	}
 }
