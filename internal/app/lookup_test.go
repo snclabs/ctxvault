@@ -179,7 +179,8 @@ func TestRelatedContexts(t *testing.T) {
 	notes := "백업은 하루 두 번, 서로 다른 데이터센터 두 곳에 보관한다.\n\n"
 	docs := map[string]string{
 		"policy": "# 보안 정책 v3\n\n제1조 목적. 이 정책은 AI 서비스의 데이터 취급 기준을 정한다.\n\n" + shared + "제3조 보관 기간은 1년으로 한다.\n",
-		"rag":    "RAG 파이프라인 설계 메모. 검색 대상 문서는 매일 새벽에 갱신한다.\n\n" + shared + notes,
+		// notes is the last paragraph here, ending with a single line end.
+		"rag":    "RAG 파이프라인 설계 메모. 검색 대상 문서는 매일 새벽에 갱신한다.\n\n" + shared + strings.TrimSuffix(notes, "\n"),
 		"minute": "회의록 2026-12-18. 데이터팀과 인프라팀 참석.\n\n" + notes + "다음 회의는 1월 둘째 주.",
 		"other":  "점심 메뉴 투표 결과: 김치찌개가 1위를 했다.\n\n다음 주에는 비빔밥.",
 	}

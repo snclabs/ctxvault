@@ -206,8 +206,12 @@ func TestStoreReadRestartAndPeers(t *testing.T) {
 	if resp.StatusCode != 200 || !bytes.Equal(got, body) {
 		t.Fatalf("read through node B: %d %d bytes", resp.StatusCode, len(got))
 	}
-	if b.srv.Vault.Store().Stats().Chunks < int64(len(m.Refs)) {
-		t.Fatalf("node B kept %d chunks, expected %d", b.srv.Vault.Store().Stats().Chunks, len(m.Refs))
+	distinct := map[string]bool{}
+	for _, r := range m.Refs {
+		distinct[r.Address] = true
+	}
+	if b.srv.Vault.Store().Stats().Chunks < int64(len(distinct)) {
+		t.Fatalf("node B kept %d chunks, expected %d", b.srv.Vault.Store().Stats().Chunks, len(distinct))
 	}
 	// With A gone, B still answers from its copies.
 	a.stop()

@@ -14,8 +14,11 @@ their own version numbers (`GET /v1/version`).
   chunk rows; DynamoDB no longer splits the list over several items; Redis
   keeps one hash per context.
 - Paragraph chunking, now the default for text (`auto`): one chunk per
-  paragraph, so the same paragraph has the same address in every context,
-  whatever surrounds it. Over-long paragraphs are split at sentence ends.
+  paragraph's text, with the whitespace between paragraphs in separate
+  chunks, so the same paragraph has the same address in every context,
+  first or last, followed by one blank line or several. Over-long
+  paragraphs are split at sentence ends. Whitespace-only chunks are ignored
+  when looking for related contexts.
 - Contexts in, contexts out: querying with a context looks up its addresses
   under every strategy (paragraph, text, cdc) so contexts stored either way
   are found; `GET /v1/contexts/{ns}/{id}/related` and `ctxvault related`

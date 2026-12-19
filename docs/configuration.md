@@ -44,7 +44,7 @@ environment variable) or `*_file` (a file, relative to the configuration).
 | `storage.max_bytes` | 0 (no limit) | Disk quota for chunks; a full store answers 507 |
 | `storage.compression` | `auto` | `auto` keeps deflate when it saves ≥ 1/8; `none`; `deflate` |
 | `storage.sync` | `true` | fsync files and directories |
-| `chunking.strategy` | `auto` | `auto` (paragraph for text, cdc for other bytes), `paragraph`, `text`, `cdc`, `fixed` |
+| `chunking.strategy` | `auto` | `auto` (paragraph for text, cdc for other bytes), `paragraph`, `text`, `cdc`, `fixed`. With `paragraph` each paragraph's text is a chunk and the whitespace between paragraphs another (shared by all contexts, stored once), so a context has about twice as many chunk entries as paragraphs; mind `limits.max_chunks` |
 | `chunking.min` / `target` / `max` | per strategy | paragraph: one chunk per paragraph, paragraphs over 16 KiB split near 4 KiB; text 512 B / 4 KiB / 16 KiB; cdc 2 / 8 / 64 KiB; fixed 8 KiB |
 | `chunking.allow_client_override` | `true` | Clients may pass `strategy`, `min`, `target`, `max` |
 | `limits.max_body_bytes` | 64MiB | Largest context |

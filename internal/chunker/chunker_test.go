@@ -149,15 +149,16 @@ func TestResolveAndNormalize(t *testing.T) {
 	}
 }
 
-// A paragraph is the same chunk wherever it appears: what comes before it
-// does not change its boundaries.
+// A paragraph is the same chunk wherever it appears: what comes before or
+// after it, and how many line ends follow it, do not change its bytes.
 func TestParagraphsAlignAcrossDocuments(t *testing.T) {
-	shared := "고객 데이터는 사내 서버 밖으로 반출할 수 없으며, 외부 시스템에는 식별자만 전달한다.\n\n"
+	shared := "고객 데이터는 사내 서버 밖으로 반출할 수 없으며, 외부 시스템에는 식별자만 전달한다."
 	docs := [][]byte{
-		[]byte("# 보안 정책 v3\n\n제1조 목적. 이 정책은 데이터 취급 기준을 정한다.\n\n" + shared + "제3조 보관 기간은 1년이다.\n"),
-		[]byte("RAG 설계 메모. 검색 대상 문서는 매일 새벽에 갱신하며 임베딩은 사내 GPU에서 만든다.\n\n" + shared),
+		[]byte("# 보안 정책 v3\n\n제1조 목적. 이 정책은 데이터 취급 기준을 정한다.\n\n" + shared + "\n\n제3조 보관 기간은 1년이다.\n"),
+		[]byte("RAG 설계 메모. 검색 대상 문서는 매일 새벽에 갱신한다.\n\n" + shared + "\n"),
 		[]byte(shared),
-		[]byte("짧음\n\n\n\n" + shared + "끝"),
+		[]byte("짧음\n\n\n\n" + shared + "   \r\n\r\n끝"),
+		[]byte("\n\n" + shared + "\n\n\n"),
 	}
 	o, _ := Options{Strategy: Paragraph}.Normalize()
 	for i, d := range docs {
@@ -171,12 +172,16 @@ func TestParagraphsAlignAcrossDocuments(t *testing.T) {
 			t.Fatalf("document %d: the shared paragraph is not a chunk of its own", i)
 		}
 	}
-	// Lossless with odd blank lines, CRLF and no trailing newline.
 	odd := []byte("a\r\n\r\nb\n \t\n\nc\nd\n\n\n\ne")
-	if got := split(t, odd, o); len(got) != 4 || string(got[1]) != "b\n \t\n\n" {
-		t.Fatalf("paragraphs of %q: %q", odd, got)
+	var texts []string
+	for _, c := range split(t, odd, o) {
+		if !Blank(c) {
+			texts = append(texts, string(c))
+		}
 	}
-	// An over-long paragraph is split inside, never beyond Max.
+	if strings.Join(texts, "|") != "a|b|c\nd|e" {
+		t.Fatalf("paragraph texts of %q: %q", odd, texts)
+	}
 	long := []byte(strings.Repeat("문장 하나. ", 5000))
 	for _, c := range split(t, long, o) {
 		if len(c) > o.Max {

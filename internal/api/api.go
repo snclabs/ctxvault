@@ -634,11 +634,7 @@ func (s *Server) related(w http.ResponseWriter, r *http.Request, p *principal) {
 		s.fail(w, err)
 		return
 	}
-	addrs := make([]string, len(m.Refs))
-	for i, ref := range m.Refs {
-		addrs[i] = ref.Address
-	}
-	s.writeMatches(r.Context(), w, res, addrs, q.Get("include_content") != "false")
+	s.writeMatches(r.Context(), w, res, s.v.ContentAddresses(r.Context(), m), q.Get("include_content") != "false")
 }
 
 func (s *Server) chunkContexts(w http.ResponseWriter, r *http.Request, p *principal) {

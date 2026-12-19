@@ -2,11 +2,12 @@
 // the chunks are contiguous ranges of the input, so concatenating them in
 // order gives back the exact bytes.
 //
-//   - paragraph: every paragraph (text up to and including the blank lines
-//     after it) is its own chunk, whatever surrounds it, so the same
-//     paragraph has the same address in every context that contains it —
-//     which is what finding related contexts by shared addresses needs. A
-//     paragraph longer than the maximum is split at sentence ends.
+//   - paragraph: every paragraph's text is its own chunk and the whitespace
+//     between paragraphs is kept in separate chunks, so the same paragraph
+//     has the same address in every context that contains it, whatever
+//     surrounds it — which is what finding related contexts by shared
+//     addresses needs. A paragraph longer than the maximum is split at
+//     sentence ends.
 //   - text: cuts at the strongest boundary near the target size: a blank line
 //     or a heading first, then a line end, a sentence end, a space, and as a
 //     last resort any character boundary. Chunks follow paragraphs and
@@ -165,19 +166,30 @@ func splitFixed(data []byte, size int) []int {
 	}
 }
 
-// splitParagraphs ends a chunk after every blank-line run, so a chunk is one
-// paragraph with the blank lines that follow it. A paragraph longer than
-// Max is split inside, at the strongest boundaries near Target, starting
-// from its own first byte, so the split does not depend on what precedes it.
+// splitParagraphs makes every paragraph's text a chunk of its own and the
+// whitespace between paragraphs (line ends, blank lines, trailing spaces)
+// separate chunks. The same paragraph therefore has the same bytes, and the
+// same address, wherever it appears: first, last, followed by one blank line
+// or three. A paragraph longer than Max is split inside, at the strongest
+// boundaries near Target, starting from its own first byte.
 func splitParagraphs(data []byte, o Options) []int {
 	var ends []int
-	start := 0
+	isSpace := func(c byte) bool { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
 	i := 0
 	for i < len(data) {
-		// Find the end of this paragraph: a newline followed by optional
-		// spaces and another newline, then any further blank lines.
+		// Whitespace run (between paragraphs, or at the start).
+		if isSpace(data[i]) {
+			j := i
+			for j < len(data) && isSpace(data[j]) {
+				j++
+			}
+			ends = append(ends, j)
+			i = j
+			continue
+		}
+		// Paragraph: up to a line end followed by a blank line, or the end.
 		j := i
-		end := -1
+		end := len(data)
 		for j < len(data) {
 			if data[j] == '\n' {
 				k := j + 1
@@ -185,38 +197,39 @@ func splitParagraphs(data []byte, o Options) []int {
 					k++
 				}
 				if k < len(data) && data[k] == '\n' {
-					// Swallow the whole blank run.
-					for k < len(data) {
-						m := k
-						for m < len(data) && (data[m] == ' ' || data[m] == '\t' || data[m] == '\r') {
-							m++
-						}
-						if m < len(data) && data[m] == '\n' {
-							k = m + 1
-							continue
-						}
-						break
-					}
-					end = k
+					end = j
 					break
 				}
 			}
 			j++
 		}
-		if end < 0 {
-			end = len(data)
+		// The paragraph's text ends at its last non-space byte.
+		textEnd := end
+		for textEnd > i && isSpace(data[textEnd-1]) {
+			textEnd--
 		}
-		para := data[start:end]
-		if len(para) > o.Max {
-			for _, e := range splitText(para, o) {
-				ends = append(ends, start+e)
+		if textEnd-i > o.Max {
+			for _, e := range splitText(data[i:textEnd], o) {
+				ends = append(ends, i+e)
 			}
 		} else {
-			ends = append(ends, end)
+			ends = append(ends, textEnd)
 		}
-		start, i = end, end
+		i = textEnd
 	}
 	return ends
+}
+
+// Blank reports whether a chunk is only whitespace (a separator between
+// paragraphs); such chunks say nothing about content and are left out when
+// looking for related contexts.
+func Blank(b []byte) bool {
+	for _, c := range b {
+		if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
+			return false
+		}
+	}
+	return true
 }
 
 // Boundary strength for text: a cut at position p ends the chunk with data[p-1].

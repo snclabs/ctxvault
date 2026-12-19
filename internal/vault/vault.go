@@ -296,36 +296,53 @@ func (v *Vault) AddressesOf(data []byte, contentType string, req chunker.Options
 // is found. Addresses only ever match identical bytes, so the extra
 // strategies add reach, not false matches.
 func (v *Vault) QueryAddresses(data []byte, contentType string, req chunker.Options) ([]string, error) {
-	first, err := v.AddressesOf(data, contentType, req)
+	first, err := v.chunking(req, contentType, data)
 	if err != nil {
 		return nil, err
 	}
 	seen := map[string]bool{}
-	out := make([]string, 0, len(first))
-	add := func(as []string) {
-		for _, a := range as {
-			if !seen[a] {
-				seen[a] = true
-				out = append(out, a)
-			}
-		}
-	}
-	add(first)
-	for _, st := range []string{chunker.Paragraph, chunker.Text, chunker.CDC} {
-		o := chunker.Defaults(st)
+	var out []string
+	for _, o := range []chunker.Options{first, chunker.Defaults(chunker.Paragraph), chunker.Defaults(chunker.Text), chunker.Defaults(chunker.CDC)} {
 		o, err := o.Normalize()
 		if err != nil {
 			continue
 		}
 		prev := 0
-		var as []string
 		for _, end := range chunker.Split(data, o) {
-			as = append(as, address.Of(data[prev:end]))
+			c := data[prev:end]
 			prev = end
+			// Separators between paragraphs carry no content and would
+			// relate every context to every other one.
+			if chunker.Blank(c) {
+				continue
+			}
+			if a := address.Of(c); !seen[a] {
+				seen[a] = true
+				out = append(out, a)
+			}
 		}
-		add(as)
 	}
 	return out, nil
+}
+
+// ContentAddresses returns the addresses of m without its separator chunks
+// (whitespace only), in order and without repeats.
+func (v *Vault) ContentAddresses(ctx context.Context, m *model.Manifest) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range m.Refs {
+		if seen[r.Address] {
+			continue
+		}
+		seen[r.Address] = true
+		if r.Size <= 64 {
+			if b, err := v.ChunkFor(ctx, m.Node, r.Address); err == nil && chunker.Blank(b) {
+				continue
+			}
+		}
+		out = append(out, r.Address)
+	}
+	return out
 }
 
 // Related returns every other context that shares at least one address
@@ -335,10 +352,7 @@ func (v *Vault) Related(ctx context.Context, ns, id string, namespaces []string,
 	if err != nil {
 		return nil, nil, err
 	}
-	addrs := make([]string, len(m.Refs))
-	for i, r := range m.Refs {
-		addrs[i] = r.Address
-	}
+	addrs := v.ContentAddresses(ctx, m)
 	res, err := v.Lookup(ctx, addrs, namespaces, withRefs)
 	if err != nil {
 		return m, nil, err
