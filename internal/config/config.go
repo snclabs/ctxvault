@@ -118,6 +118,7 @@ type Config struct {
 	Chunking      Chunking `json:"chunking"`
 	Limits        Limits   `json:"limits"`
 	Mapping       Mapping  `json:"mapping"`
+	Lookup        Lookup   `json:"lookup"`
 	Peers         Peers    `json:"peers"`
 	GC            GC       `json:"gc"`
 	Log           Log      `json:"log"`
@@ -188,6 +189,11 @@ type Storage struct {
 	AddressKeyEnv   string `json:"address_key_env"`
 	AddressKeyFile  string `json:"address_key_file"`
 	AddressKeyValue string `json:"-"`
+	// Earlier address keys: chunks addressed with them stay readable, so
+	// the key can be changed and `ctxvault readdress` can move the data.
+	PreviousAddressKeys     []string `json:"previous_address_keys"`
+	PreviousAddressKeyFiles []string `json:"previous_address_key_files"`
+	PreviousKeyValues       []string `json:"-"`
 }
 
 type Chunking struct {
@@ -196,6 +202,17 @@ type Chunking struct {
 	Target              Size   `json:"target"`
 	Max                 Size   `json:"max"`
 	AllowClientOverride bool   `json:"allow_client_override"`
+	// SentenceMarks stores a fingerprint per sentence with each text
+	// context, so contexts that share a sentence are related.
+	SentenceMarks bool `json:"sentence_marks"`
+	MarkMinChars  int  `json:"mark_min_chars"`
+}
+
+// Lookup tunes lookups of related contexts.
+type Lookup struct {
+	// CacheTTL keeps the address maps read for lookups in memory this long
+	// (0 = off: every lookup reads the mapping database).
+	CacheTTL Duration `json:"cache_ttl"`
 }
 
 type Limits struct {
@@ -203,6 +220,7 @@ type Limits struct {
 	MaxChunks             int  `json:"max_chunks"`
 	MaxConcurrentRequests int  `json:"max_concurrent_requests"`
 	MaxList               int  `json:"max_list"`
+	MaxMarks              int  `json:"max_marks"`
 }
 
 type TLS struct {
@@ -276,8 +294,8 @@ func Default() *Config {
 		},
 		Auth:     Auth{Required: true},
 		Storage:  Storage{DataDir: "data", Compression: "auto", Sync: true},
-		Chunking: Chunking{Strategy: "auto", AllowClientOverride: true},
-		Limits:   Limits{MaxBodyBytes: 64 << 20, MaxChunks: 50000, MaxConcurrentRequests: 256, MaxList: 1000},
+		Chunking: Chunking{Strategy: "auto", AllowClientOverride: true, SentenceMarks: true, MarkMinChars: 12},
+		Limits:   Limits{MaxBodyBytes: 64 << 20, MaxChunks: 50000, MaxConcurrentRequests: 256, MaxList: 1000, MaxMarks: 20000},
 		Mapping:  Mapping{WritePolicy: "all", StartupWait: Duration(60 * time.Second)},
 		Peers:    Peers{Timeout: Duration(30 * time.Second), ReplicateOnRead: true},
 		GC:       GC{Grace: Duration(time.Hour)},
@@ -509,6 +527,29 @@ func (c *Config) Check(kindOK func(string) bool) []Finding {
 		add("storage.address_key", "use at least 32 characters (`ctxvault token` makes a suitable one)")
 	} else {
 		c.Storage.AddressKeyValue = v
+	}
+	c.Storage.PreviousKeyValues = nil
+	for _, k := range c.Storage.PreviousAddressKeys {
+		if k != "" {
+			c.Storage.PreviousKeyValues = append(c.Storage.PreviousKeyValues, k)
+		}
+	}
+	for _, f := range c.Storage.PreviousAddressKeyFiles {
+		b, err := os.ReadFile(c.Path(f))
+		if err != nil {
+			add("storage.previous_address_key_files", "%v", err)
+			continue
+		}
+		c.Storage.PreviousKeyValues = append(c.Storage.PreviousKeyValues, strings.TrimSpace(string(b)))
+	}
+	if c.Chunking.MarkMinChars < 1 {
+		add("chunking.mark_min_chars", "must be at least 1")
+	}
+	if c.Limits.MaxMarks < 0 {
+		add("limits.max_marks", "must not be negative (0 = no limit)")
+	}
+	if c.Lookup.CacheTTL < 0 {
+		add("lookup.cache_ttl", "must not be negative")
 	}
 	switch c.Storage.Compression {
 	case "auto", "none", "deflate":

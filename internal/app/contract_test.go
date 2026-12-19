@@ -35,7 +35,20 @@ func dsnFor(t *testing.T, kind string) string {
 	if kind == "sqlite" {
 		return filepath.Join(t.TempDir(), "mapping.db")
 	}
-	return os.Getenv("CTXVAULT_TEST_" + strings.ToUpper(kind) + "_DSN")
+	if dsn := os.Getenv("CTXVAULT_TEST_" + strings.ToUpper(kind) + "_DSN"); dsn != "" {
+		return dsn
+	}
+	// The two HTTP-based kinds fall back to an in-process emulation of
+	// their API (fakes_test.go) when no real server is given.
+	switch kind {
+	case "dynamodb":
+		t.Log("EMULATED: no CTXVAULT_TEST_DYNAMODB_DSN, using the in-process emulation")
+		return startFakeDynamo(t)
+	case "elasticsearch":
+		t.Log("EMULATED: no CTXVAULT_TEST_ELASTICSEARCH_DSN, using the in-process emulation")
+		return startFakeSearch(t)
+	}
+	return ""
 }
 
 func randPrefix() string {
@@ -208,16 +221,28 @@ func runContract(t *testing.T, cfg backend.Config) {
 		t.Fatalf("list after delete: %s", ids(heads))
 	}
 
-	// The largest context the default limit allows: 50,000 chunks in one record.
-	if cfg.Kind != "dynamodb" {
-		big := manifest(ns2, "big", v1.Version, 50000, "big")
-		if err := b.Put(ctx, big); err != nil {
-			t.Fatalf("50,000-chunk context: %v", err)
-		}
-		got, err := b.Get(ctx, ns2, "big")
-		if err != nil || len(got.Refs) != 50000 || got.Refs[49999] != big.Refs[49999] {
-			t.Fatalf("50,000-chunk context read back: %v", err)
-		}
+	// The largest context the default limits allow, in one record: 50,000
+	// chunks and 20,000 sentence marks. Then a small version replaces it.
+	big := manifest(ns2, "big", v1.Version, 50000, "big")
+	for i := 0; i < 20000; i++ {
+		big.Marks = append(big.Marks, uint64(i)*0x9E3779B97F4A7C15)
+	}
+	if err := b.Put(ctx, big); err != nil {
+		t.Fatalf("50,000-chunk context: %v", err)
+	}
+	gotBig, err := b.Get(ctx, ns2, "big")
+	if err != nil || len(gotBig.Refs) != 50000 || gotBig.Refs[49999] != big.Refs[49999] || len(gotBig.Marks) != 20000 || gotBig.Marks[19999] != big.Marks[19999] {
+		t.Fatalf("50,000-chunk context read back: %v", err)
+	}
+	small := manifest(ns2, "big", v1.Version+9, 2, "small")
+	if err := b.Put(ctx, small); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.Get(ctx, ns2, "big"); err != nil || len(got.Refs) != 2 || len(got.Marks) != 0 {
+		t.Fatalf("small version after the large one: %v", err)
+	}
+	if ok, err := b.Delete(ctx, ns2, "big"); err != nil || !ok {
+		t.Fatalf("delete the large context: %v %v", ok, err)
 	}
 
 	// Node registry.

@@ -285,7 +285,7 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 	if err != nil {
 		return err
 	}
-	cmap, err := chunkmap.Text(m.Refs)
+	cmap, err := chunkmap.Text(m.Refs, m.Marks)
 	if err != nil {
 		return err
 	}
@@ -294,11 +294,15 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 	if err := s.sess.Query("SELECT created_ms FROM "+s.t(l.Contexts)+" WHERE ns = ? AND id = ?", m.Namespace, m.ID).WithContext(ctx).Scan(&created); err != nil || created == 0 {
 		created = m.CreatedMs
 	}
-	b := s.sess.NewBatch(gocql.LoggedBatch).WithContext(ctx)
+	// Two plain writes, not a batch: servers refuse batches above a size
+	// threshold (50 KB by default), which a large map exceeds. Both writes
+	// carry the version as their timestamp, so repeating them is harmless
+	// and the newest version wins in each table.
 	args := []any{m.Namespace, m.ID, m.Version, m.Root, m.Bytes, len(m.Refs), m.ContentType, m.Strategy, m.Node, m.Labels, created, m.UpdatedMs}
-	b.Query("INSERT INTO "+s.t(l.Contexts)+" ("+headCols+", map) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) USING TIMESTAMP ?", append(append([]any{}, args...), cmap, m.Version)...)
-	b.Query("INSERT INTO "+s.t(l.Index)+" ("+headCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) USING TIMESTAMP ?", append(args, m.Version)...)
-	return s.sess.ExecuteBatch(b)
+	if err := s.sess.Query("INSERT INTO "+s.t(l.Contexts)+" ("+headCols+", map) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) USING TIMESTAMP ?", append(append([]any{}, args...), cmap, m.Version)...).WithContext(ctx).Exec(); err != nil {
+		return err
+	}
+	return s.sess.Query("INSERT INTO "+s.t(l.Index)+" ("+headCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) USING TIMESTAMP ?", append(args, m.Version)...).WithContext(ctx).Exec()
 }
 
 func scanHead(sc interface{ Scan(...any) bool }) (model.Head, bool) {
@@ -324,11 +328,11 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	if err != nil {
 		return nil, err
 	}
-	refs, err := chunkmap.FromText(chunks, h.Bytes)
+	refs, marks, err := chunkmap.DecodeText(chunks, h.Bytes)
 	if err != nil {
 		return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
 	}
-	return &model.Manifest{Head: h, Refs: refs}, nil
+	return &model.Manifest{Head: h, Refs: refs, Marks: marks}, nil
 }
 
 func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {

@@ -35,14 +35,15 @@ func TestShippedConfigurations(t *testing.T) {
 // the directory the server happens to be started from.
 func TestSQLitePathFollowsConfig(t *testing.T) {
 	c := config.Default()
-	c.Dir = "/etc/ctxvault"
+	c.Dir = t.TempDir()
+	abs := filepath.Join(t.TempDir(), "m.db")
 	for in, want := range map[string]string{
-		"data/mapping.db":          "/etc/ctxvault/data/mapping.db",
-		"file:data/m.db?_txlock=x": "/etc/ctxvault/data/m.db?_txlock=x",
-		"/var/lib/ctxvault/m.db":   "/var/lib/ctxvault/m.db",
+		"mapping/mapping.db":       filepath.Join(c.Dir, "mapping/mapping.db"),
+		"file:data/m.db?_txlock=x": filepath.Join(c.Dir, "data/m.db") + "?_txlock=x",
+		abs:                        abs,
 		":memory:":                 ":memory:",
 	} {
-		if got := sqlitePath(c, "sqlite", in); got != filepath.FromSlash(want) && got != want {
+		if got := sqlitePath(c, "sqlite", in); got != want {
 			t.Errorf("%s -> %s, want %s", in, got, want)
 		}
 	}

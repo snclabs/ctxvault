@@ -159,6 +159,7 @@ type ImportReport struct {
 	NewChunks  int               `json:"new_chunks"`
 	Contexts   int               `json:"contexts"`
 	Superseded int               `json:"superseded"`
+	Converted  int               `json:"converted"` // contexts whose addresses were remade for this node's key
 	Failed     map[string]string `json:"failed,omitempty"`
 }
 
@@ -174,6 +175,16 @@ func Import(ctx context.Context, v *vault.Vault, r io.Reader) (*ImportReport, er
 	tr := tar.NewReader(gz)
 	rep := &ImportReport{Failed: map[string]string{}}
 	sawHeader := false
+	created := map[string]bool{}  // chunks this import added under the bundle's addresses
+	replaced := map[string]bool{} // of those, the ones stored again under this node's addresses
+	defer func() {
+		// A converted chunk is kept only under its new address.
+		for a := range replaced {
+			if created[a] {
+				v.Store().Delete(a)
+			}
+		}
+	}()
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
@@ -210,16 +221,17 @@ func Import(ctx context.Context, v *vault.Vault, r io.Reader) (*ImportReport, er
 			if err != nil {
 				return rep, err
 			}
-			created, err := v.Store().PutAddr(addr, data)
+			wasNew, err := v.Store().PutAddr(addr, data)
 			if err != nil {
 				if address.Keyed(addr) {
-					return rep, fmt.Errorf("chunk %s: %w (the bundle has keyed addresses: this node needs the same storage.address_key as the source)", addr, err)
+					return rep, fmt.Errorf("chunk %s: %w (the bundle has keyed addresses: this node needs the source's key as storage.address_key, or in storage.previous_address_keys to convert them)", addr, err)
 				}
 				return rep, fmt.Errorf("chunk %s: %w", addr, err)
 			}
 			rep.Chunks++
-			if created {
+			if wasNew {
 				rep.NewChunks++
+				created[addr] = true
 			}
 		case strings.HasPrefix(name, "contexts/") && strings.HasSuffix(name, ".jsonl"):
 			sc := bufio.NewScanner(tr)
@@ -232,7 +244,13 @@ func Import(ctx context.Context, v *vault.Vault, r io.Reader) (*ImportReport, er
 				if err := json.Unmarshal(sc.Bytes(), &m); err != nil {
 					return rep, fmt.Errorf("%s: %w", name, err)
 				}
-				results, err := v.Adopt(ctx, &m)
+				results, olds, err := v.Adopt(ctx, &m)
+				for _, o := range olds {
+					replaced[o] = true
+				}
+				if len(olds) > 0 {
+					rep.Converted++
+				}
 				key := m.Namespace + "/" + m.ID
 				if err != nil {
 					rep.Failed[key] = err.Error()

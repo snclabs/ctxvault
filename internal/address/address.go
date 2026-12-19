@@ -17,6 +17,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base32"
+	"encoding/binary"
 	"strings"
 )
 
@@ -71,14 +72,40 @@ func Keyed(s string) bool { return strings.HasPrefix(s, KeyedPrefix) }
 
 // Addresser computes and checks addresses, keyed when it has a key. The zero
 // value and nil make plain SHA-256 addresses.
-type Addresser struct{ key []byte }
+type Addresser struct {
+	key      []byte
+	previous [][]byte // earlier keys: their addresses still verify
+}
 
-// New returns an Addresser; an empty key gives plain addresses.
-func New(key []byte) *Addresser {
-	if len(key) == 0 {
-		return &Addresser{}
+// New returns an Addresser; an empty key gives plain addresses. Addresses
+// made with any of the previous keys still verify, which is what lets a
+// store change its key (see Vault.Readdress).
+func New(key []byte, previous ...[]byte) *Addresser {
+	a := &Addresser{}
+	if len(key) > 0 {
+		a.key = append([]byte(nil), key...)
 	}
-	return &Addresser{key: append([]byte(nil), key...)}
+	for _, p := range previous {
+		if len(p) > 0 {
+			a.previous = append(a.previous, append([]byte(nil), p...))
+		}
+	}
+	return a
+}
+
+func keyed(key, data []byte) string {
+	m := hmac.New(sha256.New, key)
+	m.Write(data)
+	return KeyedPrefix + enc.EncodeToString(m.Sum(nil))
+}
+
+// Foreign reports whether addr may not be an address this Addresser would
+// make now: it is of the other kind, or it is keyed and earlier keys exist.
+func (a *Addresser) Foreign(addr string) bool {
+	if Keyed(addr) != a.Keyed() {
+		return true
+	}
+	return a.Keyed() && a != nil && len(a.previous) > 0
 }
 
 // Keyed reports whether this Addresser makes keyed addresses.
@@ -89,9 +116,25 @@ func (a *Addresser) Of(data []byte) string {
 	if !a.Keyed() {
 		return Of(data)
 	}
-	m := hmac.New(sha256.New, a.key)
-	m.Write(data)
-	return KeyedPrefix + enc.EncodeToString(m.Sum(nil))
+	return keyed(a.key, data)
+}
+
+// Mark returns the 64-bit fingerprint of a normalized sentence: keyed when
+// the Addresser has a key. The input is domain-separated from addresses.
+func (a *Addresser) Mark(sentence string) uint64 {
+	var sum []byte
+	if a.Keyed() {
+		m := hmac.New(sha256.New, a.key)
+		m.Write([]byte("ctxvault-mark\x00"))
+		m.Write([]byte(sentence))
+		sum = m.Sum(nil)
+	} else {
+		h := sha256.New()
+		h.Write([]byte("ctxvault-mark\x00"))
+		h.Write([]byte(sentence))
+		sum = h.Sum(nil)
+	}
+	return binary.BigEndian.Uint64(sum[:8])
 }
 
 // Verify reports whether addr is the address of data. A plain address is
@@ -100,8 +143,15 @@ func (a *Addresser) Verify(addr string, data []byte) bool {
 	switch {
 	case strings.HasPrefix(addr, Prefix):
 		return hmac.Equal([]byte(Of(data)), []byte(addr))
-	case strings.HasPrefix(addr, KeyedPrefix) && a.Keyed():
-		return hmac.Equal([]byte(a.Of(data)), []byte(addr))
+	case strings.HasPrefix(addr, KeyedPrefix) && a != nil:
+		if a.Keyed() && hmac.Equal([]byte(keyed(a.key, data)), []byte(addr)) {
+			return true
+		}
+		for _, p := range a.previous {
+			if hmac.Equal([]byte(keyed(p, data)), []byte(addr)) {
+				return true
+			}
+		}
 	}
 	return false
 }

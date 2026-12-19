@@ -59,12 +59,19 @@ func TestLookupScale(t *testing.T) {
 			store, _ := chunkstore.Open(t.TempDir(), chunkstore.Options{})
 			quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
 			query := []string{address.Of([]byte(fmt.Sprint("link", n/2)))}
-			for _, mode := range []string{"scan", "list+get"} {
+			for _, mode := range []string{"scan", "list+get", "cached"} {
 				var be backend.Backend = b
 				if mode == "list+get" {
 					be = listOnly{b}
 				}
-				v := vault.New(store, []vault.Named{{Name: "main", Kind: kind, Backend: be}}, vault.Options{Node: model.Node{ID: "n"}, Chunking: chunker.Options{Strategy: "auto"}, Logger: quiet})
+				opt := vault.Options{Node: model.Node{ID: "n"}, Chunking: chunker.Options{Strategy: "auto"}, Logger: quiet}
+				if mode == "cached" {
+					opt.LookupCacheTTL = time.Hour
+				}
+				v := vault.New(store, []vault.Named{{Name: "main", Kind: kind, Backend: be}}, opt)
+				if mode == "cached" { // fill the cache; the timed lookup is served from memory
+					v.Lookup(ctx, query, []string{"scale"}, false)
+				}
 				start := time.Now()
 				res, err := v.Lookup(ctx, query, []string{"scale"}, false)
 				took := time.Since(start)

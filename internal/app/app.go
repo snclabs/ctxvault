@@ -189,11 +189,19 @@ func TLSConfig(c *config.Config) (*tls.Config, error) {
 	return t, nil
 }
 
+func previousKeys(c *config.Config) [][]byte {
+	var out [][]byte
+	for _, k := range c.Storage.PreviousKeyValues {
+		out = append(out, []byte(k))
+	}
+	return out
+}
+
 // OpenVault opens the chunk store and the mapping databases of a checked
 // configuration without serving HTTP, for offline export and import. The
 // returned function closes the databases.
 func OpenVault(ctx context.Context, c *config.Config, log *slog.Logger) (*vault.Vault, func(), error) {
-	store, err := chunkstore.Open(c.Path(c.Storage.DataDir), chunkstore.Options{MaxBytes: int64(c.Storage.MaxBytes), Compression: c.Storage.Compression, Sync: c.Storage.Sync, AddressKey: []byte(c.Storage.AddressKeyValue)})
+	store, err := chunkstore.Open(c.Path(c.Storage.DataDir), chunkstore.Options{MaxBytes: int64(c.Storage.MaxBytes), Compression: c.Storage.Compression, Sync: c.Storage.Sync, AddressKey: []byte(c.Storage.AddressKeyValue), PreviousKeys: previousKeys(c)})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -208,7 +216,8 @@ func OpenVault(ctx context.Context, c *config.Config, log *slog.Logger) (*vault.
 	chunking, _ := c.ChunkOptions()
 	v := vault.New(store, backends, vault.Options{Node: model.Node{ID: nodeID, URL: c.AdvertiseURL()}, Chunking: chunking,
 		MaxChunks: c.Limits.MaxChunks, WritePolicy: c.Mapping.WritePolicy, PeerToken: c.Peers.Value, PeerTimeout: c.Peers.Timeout.D(),
-		ReplicateOnRead: c.Peers.ReplicateOnRead, GCGrace: c.GC.Grace.D(), Logger: log})
+		ReplicateOnRead: c.Peers.ReplicateOnRead, GCGrace: c.GC.Grace.D(), Logger: log,
+		SentenceMarks: c.Chunking.SentenceMarks, MarkMinChars: c.Chunking.MarkMinChars, MaxMarks: c.Limits.MaxMarks})
 	return v, func() {
 		for _, b := range backends {
 			b.Close()
@@ -234,7 +243,7 @@ type Server struct {
 // Start builds and starts a server from a checked configuration.
 func Start(ctx context.Context, c *config.Config, log *slog.Logger) (*Server, error) {
 	reg := metrics.New()
-	store, err := chunkstore.Open(c.Path(c.Storage.DataDir), chunkstore.Options{MaxBytes: int64(c.Storage.MaxBytes), Compression: c.Storage.Compression, Sync: c.Storage.Sync, AddressKey: []byte(c.Storage.AddressKeyValue)})
+	store, err := chunkstore.Open(c.Path(c.Storage.DataDir), chunkstore.Options{MaxBytes: int64(c.Storage.MaxBytes), Compression: c.Storage.Compression, Sync: c.Storage.Sync, AddressKey: []byte(c.Storage.AddressKeyValue), PreviousKeys: previousKeys(c)})
 	if err != nil {
 		return nil, err
 	}
@@ -300,6 +309,8 @@ func Start(ctx context.Context, c *config.Config, log *slog.Logger) (*Server, er
 		MaxContextBytes: int64(c.Limits.MaxBodyBytes), MaxChunks: c.Limits.MaxChunks, WritePolicy: c.Mapping.WritePolicy,
 		PeerToken: c.Peers.Value, PeerTimeout: c.Peers.Timeout.D(), ReplicateOnRead: c.Peers.ReplicateOnRead,
 		GCGrace: c.GC.Grace.D(), Logger: log, Metrics: reg,
+		SentenceMarks: c.Chunking.SentenceMarks, MarkMinChars: c.Chunking.MarkMinChars, MaxMarks: c.Limits.MaxMarks,
+		LookupCacheTTL: c.Lookup.CacheTTL.D(),
 	})
 	if c.Peers.CAFile != "" {
 		pem, err := os.ReadFile(c.Path(c.Peers.CAFile))

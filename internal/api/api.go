@@ -18,6 +18,7 @@
 //	POST   /v1/admin/gc?dry_run=true        garbage-collect unreferenced chunks (admin)
 //	GET    /v1/admin/export?namespace=      bundle of contexts, chunks and address maps (admin)
 //	POST   /v1/admin/import                 read a bundle into this node (admin)
+//	POST   /v1/admin/readdress?dry_run=     remake addresses under the current address key (admin)
 //	GET    /v1/version                      build, contract versions and drivers
 //	GET    /healthz, /readyz, /metrics
 package api
@@ -130,6 +131,7 @@ func (s *Server) routes() {
 	h("POST /v1/admin/gc", RoleAdmin, s.gc)
 	h("GET /v1/admin/export", RoleAdmin, s.export)
 	h("POST /v1/admin/import", RoleAdmin, s.importBundle)
+	h("POST /v1/admin/readdress", RoleAdmin, s.readdress)
 	h("GET /v1/version", "", s.version)
 	h("GET /metrics", RoleRead, s.metrics)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
@@ -548,6 +550,7 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request, p *principal) {
 		return
 	}
 	var fromContent []string
+	var query vault.Query
 	if q.Get("from") == "content" {
 		var co chunker.Options
 		co.Strategy = q.Get("strategy")
@@ -561,12 +564,12 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request, p *principal) {
 				*dst = n
 			}
 		}
-		addrs, err := s.v.QueryAddresses(body, r.Header.Get("Content-Type"), co)
+		query, err = s.v.QueryOf(body, r.Header.Get("Content-Type"), co)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		req.Addresses, fromContent = addrs, addrs
+		req.Addresses, fromContent = query.Addresses, query.Addresses
 		req.Namespaces = q["namespace"]
 		req.IncludeRefs = q.Get("include_refs") == "true"
 		withContent := q.Get("include_content") != "false"
@@ -575,7 +578,8 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request, p *principal) {
 		writeErr(w, http.StatusBadRequest, "invalid", "send {\"addresses\": [...]} as JSON, or any bytes with ?from=content")
 		return
 	}
-	res, err := s.v.Lookup(r.Context(), req.Addresses, req.Namespaces, req.IncludeRefs)
+	query.Addresses, query.Namespaces, query.WithRefs = req.Addresses, req.Namespaces, req.IncludeRefs
+	res, err := s.v.Find(r.Context(), query)
 	if err != nil {
 		if strings.Contains(err.Error(), "not a chunk address") {
 			writeErr(w, http.StatusBadRequest, "invalid", err.Error())
@@ -594,7 +598,7 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request, p *principal) {
 func (s *Server) writeMatches(ctx context.Context, w http.ResponseWriter, res *vault.LookupResult, queryAddrs []string, withContent bool) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	head := map[string]any{"queried": res.Queried, "scanned": res.Scanned, "count": len(res.Matches)}
+	head := map[string]any{"queried": res.Queried, "queried_sentences": res.QueriedSentences, "scanned": res.Scanned, "count": len(res.Matches)}
 	if queryAddrs != nil {
 		head["query_addresses"] = queryAddrs
 	}
@@ -615,6 +619,9 @@ func (s *Server) writeMatches(ctx context.Context, w http.ResponseWriter, res *v
 				item["content_error"] = err.Error()
 			case utf8.Valid(data):
 				item["content"] = string(data)
+				if sh := s.v.SharedSentences(res, data); len(sh) > 0 {
+					item["shared_sentences"] = sh
+				}
 			default:
 				item["content_base64"] = base64.StdEncoding.EncodeToString(data)
 			}
@@ -718,6 +725,20 @@ func (s *Server) importBundle(w http.ResponseWriter, r *http.Request, p *princip
 		status = http.StatusMultiStatus
 	}
 	writeJSON(w, status, rep)
+}
+
+// readdress remakes the addresses of contexts stored before the address key
+// was set or under an earlier key. A dry run (the default) only counts.
+func (s *Server) readdress(w http.ResponseWriter, r *http.Request, p *principal) {
+	rc := http.NewResponseController(w)
+	rc.SetWriteDeadline(time.Time{})
+	rep, err := s.v.Readdress(r.Context(), r.URL.Query()["namespace"], r.URL.Query().Get("dry_run") != "false")
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.log.Info("readdress", "dry_run", rep.DryRun, "scanned", rep.Scanned, "contexts", rep.Contexts, "chunks", rep.Chunks, "failed", len(rep.Failed), "token", p.name)
+	writeJSON(w, http.StatusOK, rep)
 }
 
 func (s *Server) version(w http.ResponseWriter, r *http.Request, p *principal) {

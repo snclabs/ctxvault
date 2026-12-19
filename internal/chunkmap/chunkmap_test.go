@@ -23,7 +23,7 @@ func refs(n int) ([]model.ChunkRef, int64) {
 func TestRoundTripAndSize(t *testing.T) {
 	for _, n := range []int{0, 1, 3, 1201, 10000} {
 		in, total := refs(n)
-		txt, err := Text(in)
+		txt, err := Text(in, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -42,7 +42,7 @@ func TestRoundTripAndSize(t *testing.T) {
 
 func TestRejectsBadInput(t *testing.T) {
 	in, total := refs(5)
-	txt, _ := Text(in)
+	txt, _ := Text(in, nil)
 	if _, err := FromText(txt, total+1); err == nil {
 		t.Fatal("wrong total accepted")
 	}
@@ -53,7 +53,7 @@ func TestRejectsBadInput(t *testing.T) {
 		t.Fatal("unknown prefix accepted")
 	}
 	in[2].Offset++
-	if _, err := Text(in); err == nil {
+	if _, err := Text(in, nil); err == nil {
 		t.Fatal("non-contiguous offsets accepted")
 	}
 }
@@ -66,7 +66,7 @@ func TestKeyedMaps(t *testing.T) {
 		refs = append(refs, model.ChunkRef{Address: k.Of([]byte(fmt.Sprint(i))), Offset: off, Size: 10})
 		off += 10
 	}
-	txt, err := Text(refs)
+	txt, err := Text(refs, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestKeyedMaps(t *testing.T) {
 		t.Fatalf("keyed round trip: %v", err)
 	}
 	refs[3].Address = address.Of([]byte("plain"))
-	if _, err := Text(refs); err == nil {
+	if _, err := Text(refs, nil); err == nil {
 		t.Fatal("a map mixing plain and keyed addresses was accepted")
 	}
 }

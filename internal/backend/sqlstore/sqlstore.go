@@ -339,7 +339,7 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 }
 
 func (s *store) put(ctx context.Context, l naming.Layout, m *model.Manifest) (err error) {
-	cmap, err := chunkmap.Text(m.Refs)
+	cmap, err := chunkmap.Text(m.Refs, m.Marks)
 	if err != nil {
 		return err
 	}
@@ -451,11 +451,11 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	if labels.Valid && labels.String != "" {
 		json.Unmarshal([]byte(labels.String), &h.Labels)
 	}
-	refs, err := chunkmap.FromText(text(), h.Bytes)
+	refs, marks, err := chunkmap.DecodeText(text(), h.Bytes)
 	if err != nil {
 		return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
 	}
-	return &model.Manifest{Head: h, Refs: refs}, nil
+	return &model.Manifest{Head: h, Refs: refs, Marks: marks}, nil
 }
 
 // Scan streams every record of a namespace with one query.
@@ -483,11 +483,11 @@ func (s *store) Scan(ctx context.Context, ns string, fn func(*model.Manifest) er
 		if labels.Valid && labels.String != "" {
 			json.Unmarshal([]byte(labels.String), &h.Labels)
 		}
-		refs, err := chunkmap.FromText(text(), h.Bytes)
+		refs, marks, err := chunkmap.DecodeText(text(), h.Bytes)
 		if err != nil {
 			return fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, h.ID, err)
 		}
-		if err := fn(&model.Manifest{Head: h, Refs: refs}); err != nil {
+		if err := fn(&model.Manifest{Head: h, Refs: refs, Marks: marks}); err != nil {
 			return err
 		}
 	}

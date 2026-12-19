@@ -263,7 +263,7 @@ func (s *store) indexFor(ctx context.Context, ns string) (string, error) {
 		return "", err
 	}
 	if ns != "" {
-		if err := s.do(ctx, http.MethodPut, "/"+s.shared.Meta+"/_doc/"+url.PathEscape("ns:"+ns), map[string]string{"kind": "ns", "ns": ns}, nil); err != nil {
+		if err := s.do(ctx, http.MethodPut, "/"+s.shared.Meta+"/_doc/"+url.PathEscape("ns:"+ns)+"?refresh=true", map[string]string{"kind": "ns", "ns": ns}, nil); err != nil {
 			return "", err
 		}
 	}
@@ -278,7 +278,7 @@ func (s *store) Ensure(ctx context.Context, ns string) error {
 	defer cancel()
 	_, err := s.indexFor(ctx, ns)
 	if err == nil && !s.cfg.PerNamespace {
-		err = s.do(ctx, http.MethodPut, "/"+s.shared.Meta+"/_doc/"+url.PathEscape("ns:"+ns), map[string]string{"kind": "ns", "ns": ns}, nil)
+		err = s.do(ctx, http.MethodPut, "/"+s.shared.Meta+"/_doc/"+url.PathEscape("ns:"+ns)+"?refresh=true", map[string]string{"kind": "ns", "ns": ns}, nil)
 	}
 	return err
 }
@@ -324,7 +324,7 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 	if err := s.do(ctx, http.MethodGet, docPath(idx, m.Namespace, m.ID)+"?_source_includes=created_ms", nil, &prev); err == nil && prev.Found && prev.Source.Created > 0 {
 		d.Created = prev.Source.Created
 	}
-	if d.Map, err = chunkmap.Binary(m.Refs); err != nil {
+	if d.Map, err = chunkmap.Binary(m.Refs, m.Marks); err != nil {
 		return err
 	}
 	q := url.Values{"version": {fmt.Sprint(m.Version)}, "version_type": {"external"}}
@@ -356,11 +356,11 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	if err != nil {
 		return nil, err
 	}
-	refs, err := chunkmap.FromBinary(out.Source.Map, out.Source.Bytes)
+	refs, marks, err := chunkmap.DecodeBinary(out.Source.Map, out.Source.Bytes)
 	if err != nil {
 		return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
 	}
-	return &model.Manifest{Head: out.Source.head(), Refs: refs}, nil
+	return &model.Manifest{Head: out.Source.head(), Refs: refs, Marks: marks}, nil
 }
 
 func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {

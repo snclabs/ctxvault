@@ -98,6 +98,9 @@ spec:
             - name: mapping
               mountPath: /var/lib/ctxvault-mapping
             {{- end }}
+            # The root file system is read-only; temporary files go here.
+            - name: tmp
+              mountPath: /tmp
             - name: config
               mountPath: /etc/ctxvault/ctxvault.yaml
               subPath: ctxvault.yaml
@@ -108,6 +111,8 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        - name: tmp
+          emptyDir: {}
         - name: config
           configMap:
             name: {{ include "ctxvault.fullname" . }}

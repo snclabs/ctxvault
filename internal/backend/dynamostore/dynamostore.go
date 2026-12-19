@@ -9,11 +9,15 @@
 //	            pk "C#<ns>#<id>"  sk "#head"  one item per context: head fields
 //	                                          and "map", the whole address list
 //	                                          as one binary value (package chunkmap)
+//	            pk "C#<ns>#<id>"  sk "#map#<version>#<n>"  the rest of a map too
+//	                                          large for one 400 KB item
 //	            pk "N#<ns>"       sk "<id>"   head fields, for listing
 //	<meta>      pk (S, hash): "schema", "node#<id>", "ns#<name>"
 //
 // A write replaces the item under the condition that the stored version is
-// older. An item is at most 400 KB, which holds about 10,000 chunks.
+// older. An item is at most 400 KB, which holds a map of about 10,000
+// chunks; a larger map continues in further items, written before the head
+// item points at them and removed when a newer version replaces them.
 package dynamostore
 
 import (
@@ -43,8 +47,10 @@ func init() {
 	backend.Register(&backend.Kind{Name: "dynamodb", Aliases: []string{"dynamo"}, New: newStore})
 }
 
-// maxMap keeps an item, with its head fields, under the 400 KB item limit.
-const maxMap = 390 << 10
+// maxPart keeps an item, with its other attributes, under the 400 KB item limit.
+const maxPart = 380 << 10
+
+func partSK(ver int64, n int) string { return fmt.Sprintf("#map#%020d#%05d", ver, n) }
 
 type store struct {
 	cfg      backend.Config
@@ -237,8 +243,7 @@ func (s *store) table(ctx context.Context, name string, withSort bool) error {
 			attrs = append(attrs, av{"AttributeName": "sk", "AttributeType": "S"})
 			keys = append(keys, av{"AttributeName": "sk", "KeyType": "RANGE"})
 		}
-		err = s.call(ctx, "CreateTable", av{"TableName": name, "AttributeDefinitions": attrs, "KeySchema": keys, "BillingMode": "PAY_PER_REQUEST",
-			"Tags": []av{{"Key": "created-by", "Value": "ctxvault"}}}, nil)
+		err = s.call(ctx, "CreateTable", av{"TableName": name, "AttributeDefinitions": attrs, "KeySchema": keys, "BillingMode": "PAY_PER_REQUEST"}, nil)
 		if err != nil && !isType(err, "ResourceInUseException") {
 			return fmt.Errorf("backend %q: creating table %s: %w", s.cfg.Name, name, err)
 		}
@@ -383,12 +388,9 @@ func headOf(it map[string]av) model.Head {
 }
 
 func (s *store) Put(ctx context.Context, m *model.Manifest) error {
-	cmap, err := chunkmap.Binary(m.Refs)
+	cmap, err := chunkmap.Binary(m.Refs, m.Marks)
 	if err != nil {
 		return err
-	}
-	if len(cmap) > maxMap {
-		return fmt.Errorf("backend %q: %d chunks do not fit in one DynamoDB item; raise the chunk target size or lower limits.max_chunks", s.cfg.Name, len(m.Refs))
 	}
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()
@@ -401,7 +403,7 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 		Item map[string]av `json:"Item"`
 	}
 	if err := s.call(ctx, "GetItem", av{"TableName": table, "Key": av{"pk": S(pk), "sk": S("#head")}, "ConsistentRead": true,
-		"ProjectionExpression": "ver, created_ms"}, &cur); err != nil {
+		"ProjectionExpression": "ver, created_ms, parts"}, &cur); err != nil {
 		return err
 	}
 	created := m.CreatedMs
@@ -415,18 +417,64 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 		return s.call(ctx, "PutItem", av{"TableName": table, "Item": item,
 			"ConditionExpression": "attribute_not_exists(pk) OR ver < :v", "ExpressionAttributeValues": av{":v": N(m.Version)}}, nil)
 	}
+	// A map too large for one item: the first part goes into the head item,
+	// the rest into continuation items of this version, written first.
+	parts := 1
+	first := cmap
+	if len(cmap) > maxPart {
+		first = cmap[:maxPart]
+		for off := maxPart; off < len(cmap); off += maxPart {
+			part := cmap[off:min(off+maxPart, len(cmap))]
+			if err := s.call(ctx, "PutItem", av{"TableName": table, "Item": av{"pk": S(pk), "sk": S(partSK(m.Version, parts)), "map": av{"B": part}}}, nil); err != nil {
+				return err
+			}
+			parts++
+		}
+	}
 	head := headItem(m, pk, "#head", created)
-	head["map"] = av{"B": cmap} // []byte is sent as base64, as the API expects
+	head["map"] = av{"B": first} // []byte is sent as base64, as the API expects
+	head["parts"] = N(int64(parts))
 	if err := put(head); err != nil {
+		s.deleteParts(ctx, table, pk, m.Version, parts)
 		if isType(err, "ConditionalCheckFailedException") {
 			return model.ErrStale
 		}
 		return err
 	}
+	if cur.Item != nil {
+		s.deleteParts(ctx, table, pk, num(cur.Item, "ver"), int(num(cur.Item, "parts")))
+	}
 	if err := put(headItem(m, npk(m.Namespace), m.ID, created)); err != nil && !isType(err, "ConditionalCheckFailedException") {
 		return err
 	}
 	return nil
+}
+
+// deleteParts removes the continuation items of one version.
+func (s *store) deleteParts(ctx context.Context, table, pk string, ver int64, parts int) {
+	for n := 1; n < parts; n++ {
+		s.call(ctx, "DeleteItem", av{"TableName": table, "Key": av{"pk": S(pk), "sk": S(partSK(ver, n))}}, nil)
+	}
+}
+
+// fullMap returns the whole map of a head item, reading its continuation
+// items. ok is false when a newer write replaced them meanwhile.
+func (s *store) fullMap(ctx context.Context, table string, head map[string]av) (cmap []byte, ok bool, err error) {
+	cmap = bin(head, "map")
+	parts := int(num(head, "parts"))
+	for n := 1; n < parts; n++ {
+		var part struct {
+			Item map[string]av `json:"Item"`
+		}
+		if err := s.call(ctx, "GetItem", av{"TableName": table, "Key": av{"pk": S(str(head, "pk")), "sk": S(partSK(num(head, "ver"), n))}, "ConsistentRead": true}, &part); err != nil {
+			return nil, false, err
+		}
+		if part.Item == nil {
+			return nil, false, nil
+		}
+		cmap = append(cmap, bin(part.Item, "map")...)
+	}
+	return cmap, true, nil
 }
 
 func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error) {
@@ -436,21 +484,31 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	if err != nil {
 		return nil, err
 	}
-	var cur struct {
-		Item map[string]av `json:"Item"`
+	for attempt := 0; attempt < 3; attempt++ {
+		var cur struct {
+			Item map[string]av `json:"Item"`
+		}
+		if err := s.call(ctx, "GetItem", av{"TableName": table, "Key": av{"pk": S(cpk(ns, id)), "sk": S("#head")}, "ConsistentRead": true}, &cur); err != nil {
+			return nil, err
+		}
+		if cur.Item == nil {
+			return nil, model.ErrNotFound
+		}
+		h := headOf(cur.Item)
+		cmap, ok, err := s.fullMap(ctx, table, cur.Item)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue // replaced while it was read
+		}
+		refs, marks, err := chunkmap.DecodeBinary(cmap, h.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
+		}
+		return &model.Manifest{Head: h, Refs: refs, Marks: marks}, nil
 	}
-	if err := s.call(ctx, "GetItem", av{"TableName": table, "Key": av{"pk": S(cpk(ns, id)), "sk": S("#head")}, "ConsistentRead": true}, &cur); err != nil {
-		return nil, err
-	}
-	if cur.Item == nil {
-		return nil, model.ErrNotFound
-	}
-	h := headOf(cur.Item)
-	refs, err := chunkmap.FromBinary(bin(cur.Item, "map"), h.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
-	}
-	return &model.Manifest{Head: h, Refs: refs}, nil
+	return nil, fmt.Errorf("backend %q: context %s/%s kept changing while it was read", s.cfg.Name, ns, id)
 }
 
 func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
@@ -468,6 +526,9 @@ func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
 	}
 	if err := s.call(ctx, "DeleteItem", av{"TableName": table, "Key": av{"pk": S(npk(ns)), "sk": S(id)}}, nil); err != nil {
 		return old.Attributes != nil, err
+	}
+	if old.Attributes != nil {
+		s.deleteParts(ctx, table, cpk(ns, id), num(old.Attributes, "ver"), int(num(old.Attributes, "parts")))
 	}
 	return old.Attributes != nil, nil
 }
@@ -557,7 +618,7 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 	for _, t := range tables {
 		var start av
 		for {
-			in := av{"TableName": t, "FilterExpression": "sk = :h", "ExpressionAttributeValues": av{":h": S("#head")}, "ProjectionExpression": "#b, #m",
+			in := av{"TableName": t, "FilterExpression": "sk = :h", "ExpressionAttributeValues": av{":h": S("#head")}, "ProjectionExpression": "pk, ver, parts, #b, #m",
 				"ExpressionAttributeNames": av{"#b": "bytes", "#m": "map"}}
 			if start != nil {
 				in["ExclusiveStartKey"] = start
@@ -570,7 +631,16 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 				return err
 			}
 			for _, it := range out.Items {
-				refs, err := chunkmap.FromBinary(bin(it, "map"), num(it, "bytes"))
+				cmap, ok, err := s.fullMap(ctx, t, it)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					// Replaced while scanning. The garbage collector must see
+					// every reference, so it stops rather than guess.
+					return fmt.Errorf("backend %q: a context changed while references were listed; run it again", s.cfg.Name)
+				}
+				refs, err := chunkmap.FromBinary(cmap, num(it, "bytes"))
 				if err != nil {
 					return err
 				}

@@ -68,6 +68,9 @@ files and databases directly while the server is stopped):
   ctxvault export   --out FILE.cvb [--namespace NS]...   chunks + address maps in one file
   ctxvault import   --in FILE.cvb                        verify chunks, record maps on this node
 
+Changing or introducing the address key (admin token, or --config FILE):
+  ctxvault readdress [--namespace NS]... [--apply]       remake addresses under the current key
+
 The configuration file defaults to $CTXVAULT_CONFIG or ./ctxvault.yaml.
 `
 
@@ -97,6 +100,8 @@ func main() {
 		fmt.Println("ctxvault " + version.String())
 	case "export", "import":
 		err = transfer(cmd, args)
+	case "readdress":
+		err = readdress(args)
 	case "put", "get", "manifest", "ls", "rm", "backends", "gc", "lookup", "related":
 		err = client(cmd, args)
 	case "help", "-h", "--help":
@@ -397,6 +402,8 @@ chunking:
   strategy: auto          # auto, text, cdc, fixed
   target: 0               # 0 = the strategy's default
   allow_client_override: true
+  sentence_marks: true    # relate contexts that share a sentence, not only a paragraph
+  mark_min_chars: 12      # sentences shorter than this get no mark
 
 limits:
   max_body_bytes: 64MiB
@@ -419,6 +426,9 @@ mapping:
       max_open: 20
       max_idle: 5
       # driver_version: ""                     require this driver version
+
+lookup:
+  cache_ttl: 0            # e.g. 30s: keep address maps in memory for lookups (never on disk)
 
 peers:
   token_file: secrets/peer.token
@@ -763,6 +773,49 @@ func transfer(cmd string, args []string) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusMultiStatus {
+		return replyError(resp)
+	}
+	_, err = io.Copy(os.Stdout, resp.Body)
+	return err
+}
+
+// readdress remakes addresses under the current address key, through the
+// server or, with --config, directly (server stopped).
+func readdress(args []string) error {
+	fs := flag.NewFlagSet("readdress", flag.ExitOnError)
+	var cf clientFlags
+	cf.register(fs)
+	cfgPath := fs.String("config", "", "work directly on this configuration's store and databases (server stopped)")
+	apply := fs.Bool("apply", false, "rewrite (default is a dry run that only counts)")
+	var nss multi
+	fs.Var(&nss, "namespace", "only this namespace (repeatable)")
+	fs.Parse(args)
+	if *cfgPath != "" {
+		c, err := loadChecked(*cfgPath)
+		if err != nil {
+			return err
+		}
+		v, closeFn, err := app.OpenVault(context.Background(), c, app.Logger(c))
+		if err != nil {
+			return err
+		}
+		defer closeFn()
+		rep, err := v.Readdress(context.Background(), nss, !*apply)
+		if err != nil {
+			return err
+		}
+		return printJSON(rep)
+	}
+	q := url.Values{"dry_run": {fmt.Sprint(!*apply)}}
+	for _, n := range nss {
+		q.Add("namespace", n)
+	}
+	resp, err := cf.do(http.MethodPost, "/v1/admin/readdress?"+q.Encode(), nil, "")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
 		return replyError(resp)
 	}
 	_, err = io.Copy(os.Stdout, resp.Body)

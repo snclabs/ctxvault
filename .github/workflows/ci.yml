@@ -1,11 +1,21 @@
 name: ci
 
-# Runs only when started by hand (Actions > ci > Run workflow).
+# Runs only when started by hand (Actions > ci > Run workflow, or
+# `gh workflow run ci --ref <branch>`). Pushes and pull requests do not
+# start it.
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   test:
@@ -20,53 +30,219 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: gofmt
+        if: runner.os == 'Linux'
+        run: test -z "$(gofmt -l .)"
       - name: vet
         run: go vet ./...
       - name: test
         run: go test -count=1 ./...
+      - name: race
+        if: runner.os != 'Windows'
+        run: go test -count=1 -race ./...
+      - name: smoke (real binary, restart, export and import)
+        if: runner.os != 'Windows'
+        run: sh scripts/smoke.sh
+      - name: cross-build
+        if: runner.os == 'Linux'
+        run: sh scripts/build.sh --all
 
   databases:
-    name: contract tests against real databases
+    # The backend contract, concurrency, lookup and related-context tests
+    # against a real server of each kind, started as a container.
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: test
-        ports: ["5432:5432"]
-        options: --health-cmd "pg_isready" --health-interval 5s --health-retries 20
-      mysql:
-        image: mysql:8.4
-        env:
-          MYSQL_ROOT_PASSWORD: test
-          MYSQL_DATABASE: ctxvault
-        ports: ["3306:3306"]
-        options: --health-cmd "mysqladmin ping -ptest" --health-interval 5s --health-retries 30
-      redis:
-        image: redis:8
-        ports: ["6379:6379"]
-      mongodb:
-        image: mongo:8.0
-        ports: ["27017:27017"]
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: PostgreSQL 17
+            kind: postgres
+            run: -p 5432:5432 -e POSTGRES_PASSWORD=test postgres:17
+            ready: docker exec db pg_isready -h 127.0.0.1 -U postgres
+            dsn: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
+          - name: MySQL 8.4
+            kind: mysql
+            run: -p 3306:3306 -e MYSQL_ROOT_PASSWORD=test -e MYSQL_DATABASE=ctxvault mysql:8.4
+            ready: docker exec db mysqladmin ping -h 127.0.0.1 -uroot -ptest --silent
+            dsn: mysql://root:test@127.0.0.1:3306/ctxvault
+          - name: MariaDB 11.8
+            kind: mysql
+            run: -p 3306:3306 -e MARIADB_ROOT_PASSWORD=test -e MARIADB_DATABASE=ctxvault mariadb:11.8
+            ready: docker exec db mariadb-admin ping -h 127.0.0.1 -uroot -ptest --silent
+            dsn: mysql://root:test@127.0.0.1:3306/ctxvault
+          - name: Redis 8
+            kind: redis
+            run: -p 6379:6379 redis:8
+            ready: docker exec db redis-cli ping
+            dsn: redis://127.0.0.1:6379/0
+          - name: Valkey 8
+            kind: redis
+            run: -p 6379:6379 valkey/valkey:8
+            ready: docker exec db valkey-cli ping
+            dsn: redis://127.0.0.1:6379/0
+          - name: MongoDB 8.0
+            kind: mongodb
+            run: -p 27017:27017 mongo:8.0
+            ready: docker exec db mongosh --quiet --eval "db.runCommand({ping:1}).ok"
+            dsn: mongodb://127.0.0.1:27017/ctxvault
+          - name: Cassandra 5.0
+            kind: cassandra
+            run: -p 9042:9042 -e MAX_HEAP_SIZE=1G -e HEAP_NEWSIZE=200M cassandra:5.0
+            ready: docker exec db cqlsh -e "describe keyspaces"
+            dsn: cassandra://127.0.0.1:9042/ctxvault_test?consistency=one
+          - name: ScyllaDB 6.2
+            kind: cassandra
+            run: -p 9042:9042 scylladb/scylla:6.2 --smp 1 --memory 1G --overprovisioned 1 --developer-mode 1
+            ready: docker exec db cqlsh -e "describe keyspaces"
+            dsn: cassandra://127.0.0.1:9042/ctxvault_test?consistency=one
+          - name: SQL Server 2022
+            kind: sqlserver
+            run: -p 1433:1433 -e ACCEPT_EULA=Y -e MSSQL_SA_PASSWORD=Ctxvault_Test_1 mcr.microsoft.com/mssql/server:2022-latest
+            ready: docker exec db /opt/mssql-tools18/bin/sqlcmd -C -S 127.0.0.1 -U sa -P Ctxvault_Test_1 -Q "select 1"
+            dsn: sqlserver://sa:Ctxvault_Test_1@127.0.0.1:1433?database=master&encrypt=disable
+          - name: Oracle Database 23ai Free
+            kind: oracle
+            run: -p 1521:1521 -e ORACLE_PASSWORD=test gvenzl/oracle-free:23-slim-faststart
+            ready: docker exec db healthcheck.sh
+            dsn: oracle://system:test@127.0.0.1:1521/FREEPDB1
+          - name: OpenSearch 2
+            kind: elasticsearch
+            run: -p 9200:9200 -e discovery.type=single-node -e DISABLE_SECURITY_PLUGIN=true -e DISABLE_INSTALL_DEMO_CONFIG=true -e OPENSEARCH_JAVA_OPTS="-Xms512m -Xmx512m" opensearchproject/opensearch:2
+            ready: curl -sf http://127.0.0.1:9200
+            dsn: http://127.0.0.1:9200
+          - name: Elasticsearch 8
+            kind: elasticsearch
+            run: -p 9200:9200 -e discovery.type=single-node -e xpack.security.enabled=false -e ES_JAVA_OPTS="-Xms512m -Xmx512m" docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+            ready: curl -sf http://127.0.0.1:9200
+            dsn: http://127.0.0.1:9200
+          - name: DynamoDB Local
+            kind: dynamodb
+            run: -p 8000:8000 amazon/dynamodb-local:latest
+            ready: curl -s -o /dev/null http://127.0.0.1:8000
+            dsn: dynamodb://local:local@127.0.0.1:8000?region=us-east-1&tls=false
     env:
-      CTXVAULT_TEST_POSTGRES_DSN: postgres://postgres:test@127.0.0.1:5432/postgres?sslmode=disable
-      CTXVAULT_TEST_MYSQL_DSN: mysql://root:test@127.0.0.1:3306/ctxvault
-      CTXVAULT_TEST_REDIS_DSN: redis://127.0.0.1:6379/0
-      CTXVAULT_TEST_MONGODB_DSN: mongodb://127.0.0.1:27017/ctxvault
+      KIND: ${{ matrix.kind }}
+      RUN: ${{ matrix.run }}
+      READY: ${{ matrix.ready }}
+      DSN: ${{ matrix.dsn }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go test -count=1 -v -run 'TestBackendContract|TestConcurrentWriters' ./internal/app/
+      - name: Start the database
+        run: |
+          eval "docker run -d --name db $RUN"
+          for i in $(seq 1 200); do
+            if eval "$READY" >/dev/null 2>&1; then
+              echo "ready after $((i * 3)) s"
+              sleep 3
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::the database did not become ready"
+          docker logs --tail 50 db
+          exit 1
+      - name: Tests against the real server
+        run: |
+          export "CTXVAULT_TEST_$(echo "$KIND" | tr a-z A-Z)_DSN=$DSN"
+          go test -count=1 -timeout 30m -v \
+            -run "^(TestBackendContract|TestConcurrentWritersSameContext|TestLookupAnyOverlap|TestRelatedContexts)\$/^${KIND}\$" \
+            ./internal/app/ 2>&1 | tee out.txt
+          # The run must have used the real server, and must not have skipped.
+          grep -q -- "--- PASS: TestBackendContract/$KIND " out.txt
+          grep -q -- "--- PASS: TestBackendContract/$KIND/per_namespace" out.txt
+          grep -q -- "--- PASS: TestConcurrentWritersSameContext/$KIND " out.txt
+          grep -q -- "--- PASS: TestRelatedContexts/$KIND " out.txt
+          ! grep -q "EMULATED" out.txt
+      - name: Database log
+        if: failure()
+        run: docker logs --tail 80 db || true
 
-  build:
-    name: cross-build and chart
+  image:
+    name: container image and compose
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CTXVAULT_ADMIN_TOKEN: ci-admin-token-0123456789
+      CTXVAULT_APP_TOKEN: ci-app-token-0123456789ab
+      DB_PASSWORD: ci-db-password
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - name: Build
+        run: docker build --build-arg VERSION="$(cat VERSION)" --build-arg COMMIT="$(git rev-parse --short HEAD)" -t "ctxvault:$(cat VERSION)" .
+      - name: Run, store, replace the container, read back
+        run: |
+          image="ctxvault:$(cat VERSION)"
+          run() { docker run -d --name cv -p 8080:8080 -e CTXVAULT_ADMIN_TOKEN -e CTXVAULT_APP_TOKEN -v cv-data:/var/lib/ctxvault -v cv-map:/var/lib/ctxvault-mapping "$image"; }
+          wait_ready() { for i in $(seq 1 60); do curl -sf http://127.0.0.1:8080/readyz >/dev/null && return 0; sleep 1; done; docker logs cv; return 1; }
+          run && wait_ready
+          [ "$(docker inspect -f '{{.Config.User}}' "$image")" = "65532:65532" ]
+          printf 'First paragraph of the context.\n\nSecond paragraph, stored in a container.\n' >doc.txt
+          curl -sf -H "Authorization: Bearer $CTXVAULT_APP_TOKEN" -X PUT --data-binary @doc.txt http://127.0.0.1:8080/v1/contexts/ci/doc >put.json
+          docker rm -f cv
+          run && wait_ready
+          curl -sf -H "Authorization: Bearer $CTXVAULT_APP_TOKEN" http://127.0.0.1:8080/v1/contexts/ci/doc >out.txt
+          cmp doc.txt out.txt
+          for i in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' cv)" = healthy ] && break; sleep 1; done
+          [ "$(docker inspect -f '{{.State.Health.Status}}' cv)" = healthy ]
+          docker stop -t 30 cv
+          [ "$(docker inspect -f '{{.State.ExitCode}}' cv)" = 0 ]
+          docker rm cv
+      - name: Compose with a PostgreSQL mapping database
+        working-directory: deploy/compose
+        env:
+          CTXVAULT_KIND: postgres
+          CTXVAULT_DSN: postgres://ctxvault:ci-db-password@postgres:5432/ctxvault?sslmode=disable
+        run: |
+          docker compose --profile postgres up -d --build --wait --wait-timeout 300
+          curl -sf -H "Authorization: Bearer $CTXVAULT_APP_TOKEN" -X PUT --data-binary @../../doc.txt http://127.0.0.1:8080/v1/contexts/ci/doc >/dev/null
+          curl -sf -H "Authorization: Bearer $CTXVAULT_APP_TOKEN" http://127.0.0.1:8080/v1/contexts/ci/doc | cmp - ../../doc.txt
+          curl -sf -H "Authorization: Bearer $CTXVAULT_ADMIN_TOKEN" http://127.0.0.1:8080/v1/backends | grep -q '"kind": "postgres"'
+          # Only addresses reach the database: the text is not in it.
+          ! docker compose exec -T postgres pg_dump -U ctxvault ctxvault | grep -q "Second paragraph"
+          docker compose exec -T postgres psql -U ctxvault -At -c "select count(*) from ctxvault_contexts" | grep -qx 1
+      - name: Compose logs
+        if: failure()
+        working-directory: deploy/compose
+        run: docker compose --profile postgres logs --no-color --tail 100 || true
+
+  kubernetes:
+    name: helm chart on a kind cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
         with:
-          go-version-file: go.mod
-      - run: sh scripts/build.sh --all
-      - run: helm lint deploy/helm/ctxvault && helm template t deploy/helm/ctxvault > /dev/null
+          cluster_name: cv
+      - name: Build and load the image
+        run: |
+          docker build -t ctxvault:ci .
+          kind load docker-image ctxvault:ci --name cv
+      - name: Install the chart
+        run: |
+          helm lint deploy/helm/ctxvault
+          helm install cv deploy/helm/ctxvault --set image.repository=ctxvault --set image.tag=ci --wait --timeout 5m
+          kubectl get pods,pvc,svc
+      - name: Store, delete the pod, read back
+        run: |
+          token=$(kubectl get secret cv-ctxvault-auth -o jsonpath='{.data.app-token}' | base64 -d)
+          forward() { kubectl port-forward svc/cv-ctxvault 8080:8080 >/dev/null 2>&1 & echo $! >pf.pid; for i in $(seq 1 30); do curl -sf http://127.0.0.1:8080/healthz >/dev/null && return 0; sleep 1; done; return 1; }
+          forward
+          printf 'Stored on a persistent volume.\n\nRead back after the pod was replaced.\n' >doc.txt
+          curl -sf -H "Authorization: Bearer $token" -X PUT --data-binary @doc.txt http://127.0.0.1:8080/v1/contexts/ci/doc >/dev/null
+          kill "$(cat pf.pid)"
+          kubectl delete pod cv-ctxvault-0
+          kubectl rollout status statefulset/cv-ctxvault --timeout=180s
+          forward
+          curl -sf -H "Authorization: Bearer $token" http://127.0.0.1:8080/v1/contexts/ci/doc | cmp - doc.txt
+          curl -sf -H "Authorization: Bearer $token" http://127.0.0.1:8080/v1/contexts/ci/doc/manifest | grep -q '"node": "cv-ctxvault-0"'
+      - name: Cluster state
+        if: failure()
+        run: |
+          kubectl describe pod cv-ctxvault-0 || true
+          kubectl logs cv-ctxvault-0 --tail 100 || true

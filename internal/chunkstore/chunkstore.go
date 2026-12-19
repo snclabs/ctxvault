@@ -58,6 +58,8 @@ type Options struct {
 	// AddressKey, when set, makes new chunks get keyed addresses
 	// (HMAC-SHA256); chunks with plain addresses stay readable.
 	AddressKey []byte
+	// PreviousKeys are earlier address keys whose chunks stay readable.
+	PreviousKeys [][]byte
 }
 
 // Store is a local content-addressed chunk store. It is safe for concurrent use.
@@ -93,7 +95,7 @@ func Open(dir string, opt Options) (*Store, error) {
 			return nil, fmt.Errorf("chunk store: %w", err)
 		}
 	}
-	s := &Store{dir: dir, opt: opt, addr: address.New(opt.AddressKey)}
+	s := &Store{dir: dir, opt: opt, addr: address.New(opt.AddressKey, opt.PreviousKeys...)}
 	// Leftovers of interrupted writes.
 	if ents, err := os.ReadDir(filepath.Join(dir, "tmp")); err == nil {
 		for _, e := range ents {

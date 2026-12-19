@@ -261,7 +261,7 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) (err error) {
 	}
 	d := ctxDoc{ID: docID(m.Namespace, m.ID), NS: m.Namespace, CtxID: m.ID, Ver: m.Version, Root: m.Root, Bytes: m.Bytes, Count: len(m.Refs),
 		CType: m.ContentType, Strategy: m.Strategy, Node: m.Node, Labels: m.Labels, Created: m.CreatedMs, Updated: m.UpdatedMs}
-	if d.Map, err = chunkmap.Text(m.Refs); err != nil {
+	if d.Map, err = chunkmap.Text(m.Refs, m.Marks); err != nil {
 		return err
 	}
 	// Keep the creation time of an existing document.
@@ -300,11 +300,11 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	if err != nil {
 		return nil, err
 	}
-	refs, err := chunkmap.FromText(d.Map, d.Bytes)
+	refs, marks, err := chunkmap.DecodeText(d.Map, d.Bytes)
 	if err != nil {
 		return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
 	}
-	return &model.Manifest{Head: toHead(&d), Refs: refs}, nil
+	return &model.Manifest{Head: toHead(&d), Refs: refs, Marks: marks}, nil
 }
 
 func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
@@ -337,11 +337,11 @@ func (s *store) Scan(ctx context.Context, ns string, fn func(*model.Manifest) er
 		if err := cur.Decode(&d); err != nil {
 			return err
 		}
-		refs, err := chunkmap.FromText(d.Map, d.Bytes)
+		refs, marks, err := chunkmap.DecodeText(d.Map, d.Bytes)
 		if err != nil {
 			return fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, d.CtxID, err)
 		}
-		if err := fn(&model.Manifest{Head: toHead(&d), Refs: refs}); err != nil {
+		if err := fn(&model.Manifest{Head: toHead(&d), Refs: refs, Marks: marks}); err != nil {
 			return err
 		}
 	}

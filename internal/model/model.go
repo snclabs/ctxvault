@@ -6,6 +6,9 @@ package model
 
 import (
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -54,10 +57,43 @@ type Head struct {
 	UpdatedMs   int64             `json:"updated_ms"`
 }
 
-// Manifest is a head with its ordered chunk list.
+// Marks are sentence marks: 64-bit fingerprints of the sentences of a text
+// context, sorted and without repeats. Two contexts that share a mark share
+// a sentence, even when no whole chunk is the same. In JSON they are one
+// base64url string of 8 bytes per mark.
+type Marks []uint64
+
+func (m Marks) MarshalJSON() ([]byte, error) {
+	b := make([]byte, 8*len(m))
+	for i, v := range m {
+		binary.BigEndian.PutUint64(b[8*i:], v)
+	}
+	return json.Marshal(base64.RawURLEncoding.EncodeToString(b))
+}
+
+func (m *Marks) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || len(b)%8 != 0 {
+		return errors.New("marks: not a base64url string of 8-byte marks")
+	}
+	out := make(Marks, len(b)/8)
+	for i := range out {
+		out[i] = binary.BigEndian.Uint64(b[8*i:])
+	}
+	*m = out
+	return nil
+}
+
+// Manifest is a head with its ordered chunk list and, for text, its
+// sentence marks.
 type Manifest struct {
 	Head
-	Refs []ChunkRef `json:"refs"`
+	Refs  []ChunkRef `json:"refs"`
+	Marks Marks      `json:"marks,omitempty"`
 }
 
 // Node is one CtxVault server and the URL its peers reach it at.

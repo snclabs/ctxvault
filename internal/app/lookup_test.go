@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/snclabs/ctxvault/internal/address"
+	"github.com/snclabs/ctxvault/internal/config"
 )
 
 type lookupReply struct {
@@ -44,16 +44,20 @@ func block(c byte) []byte { return bytes.Repeat([]byte{c}, 1024) }
 // address map contains at least one of the queried addresses, across
 // namespaces unless they are limited, on every database available.
 func TestLookupAnyOverlap(t *testing.T) {
-	for _, kind := range []string{"sqlite", "postgres", "mysql", "redis"} {
+	for _, kind := range contractKinds {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
 			c := newConfig(t, filepath.Join(dir, "data"), filepath.Join(dir, "map", "m.db"))
 			if kind != "sqlite" {
-				dsn := os.Getenv("CTXVAULT_TEST_" + strings.ToUpper(kind) + "_DSN")
+				dsn := dsnFor(t, kind)
 				if dsn == "" {
 					t.Skipf("NOT RUN: set CTXVAULT_TEST_%s_DSN", strings.ToUpper(kind))
 				}
 				c.Mapping.Backends[0].Kind, c.Mapping.Backends[0].DSN, c.Mapping.Backends[0].Prefix = kind, dsn, randPrefix()
+				if kind == "cassandra" {
+					c.Mapping.Backends[0].Schema = "ctxvault_test"
+				}
+				c.Mapping.Backends[0].Timeout = config.Duration(60e9)
 			}
 			if fs := c.Check(KindOK); len(fs) > 0 {
 				t.Fatal(fs)
@@ -184,16 +188,20 @@ func TestRelatedContexts(t *testing.T) {
 		"minute": "회의록 2026-12-18. 데이터팀과 인프라팀 참석.\n\n" + notes + "다음 회의는 1월 둘째 주.",
 		"other":  "점심 메뉴 투표 결과: 김치찌개가 1위를 했다.\n\n다음 주에는 비빔밥.",
 	}
-	for _, kind := range []string{"sqlite", "postgres", "mysql", "redis"} {
+	for _, kind := range contractKinds {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
 			c := newConfig(t, filepath.Join(dir, "data"), filepath.Join(dir, "map", "m.db"))
 			if kind != "sqlite" {
-				dsn := os.Getenv("CTXVAULT_TEST_" + strings.ToUpper(kind) + "_DSN")
+				dsn := dsnFor(t, kind)
 				if dsn == "" {
 					t.Skipf("NOT RUN: set CTXVAULT_TEST_%s_DSN", strings.ToUpper(kind))
 				}
 				c.Mapping.Backends[0].Kind, c.Mapping.Backends[0].DSN, c.Mapping.Backends[0].Prefix = kind, dsn, randPrefix()
+				if kind == "cassandra" {
+					c.Mapping.Backends[0].Schema = "ctxvault_test"
+				}
+				c.Mapping.Backends[0].Timeout = config.Duration(60e9)
 			}
 			if fs := c.Check(KindOK); len(fs) > 0 {
 				t.Fatal(fs)
@@ -222,10 +230,15 @@ func TestRelatedContexts(t *testing.T) {
 			query := "새 계약서 초안. 아래 조항을 그대로 따른다.\n\n" + shared + "서명란."
 			resp, data := n.req("POST", "/v1/lookup?from=content", readTok, []byte(query), "Content-Type", "text/plain")
 			r := decode(data)
-			if resp.StatusCode != 200 || r.ids() != "team/policy,team/rag" {
+			// The context stored with the earlier text strategy shares no
+			// chunk with the query, but it shares the sentence.
+			if resp.StatusCode != 200 || r.ids() != "team/legacy,team/policy,team/rag" {
 				t.Fatalf("query with a new context: %d %s", resp.StatusCode, r.ids())
 			}
 			for _, m := range r.Matches {
+				if m.ID == "legacy" {
+					continue
+				}
 				if m.Content == nil || *m.Content != docs[m.ID] {
 					t.Fatalf("result %s does not carry the stored context", m.ID)
 				}
@@ -236,7 +249,7 @@ func TestRelatedContexts(t *testing.T) {
 				t.Fatalf("legacy context not found: %s", r.ids())
 			}
 			// Related contexts of stored contexts, without themselves.
-			for id, want := range map[string]string{"policy": "team/rag", "rag": "team/minute,team/policy", "minute": "team/rag", "other": ""} {
+			for id, want := range map[string]string{"policy": "team/legacy,team/rag", "rag": "team/legacy,team/minute,team/policy", "minute": "team/rag", "other": ""} {
 				resp, data := n.req("GET", "/v1/contexts/team/"+id+"/related", readTok, nil)
 				if r := decode(data); resp.StatusCode != 200 || r.ids() != want {
 					t.Fatalf("related to %s: %d %q, want %q", id, resp.StatusCode, r.ids(), want)

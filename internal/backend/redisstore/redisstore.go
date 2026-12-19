@@ -261,7 +261,7 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 	if err != nil {
 		return err
 	}
-	cmap, err := chunkmap.Text(m.Refs)
+	cmap, err := chunkmap.Text(m.Refs, m.Marks)
 	if err != nil {
 		return err
 	}
@@ -313,11 +313,11 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 		return nil, model.ErrNotFound
 	}
 	h := headOf(ns, id, f)
-	refs, err := chunkmap.FromText(f["map"], h.Bytes)
+	refs, marks, err := chunkmap.DecodeText(f["map"], h.Bytes)
 	if err != nil {
 		return nil, fmt.Errorf("backend %q: %s: %w", s.cfg.Name, head, err)
 	}
-	return &model.Manifest{Head: h, Refs: refs}, nil
+	return &model.Manifest{Head: h, Refs: refs, Marks: marks}, nil
 }
 
 func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
@@ -359,11 +359,11 @@ func (s *store) Scan(ctx context.Context, ns string, fn func(*model.Manifest) er
 				continue // removed meanwhile
 			}
 			h := headOf(ns, members[i], f)
-			refs, err := chunkmap.FromText(f["map"], h.Bytes)
+			refs, marks, err := chunkmap.DecodeText(f["map"], h.Bytes)
 			if err != nil {
 				return fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, members[i], err)
 			}
-			if err := fn(&model.Manifest{Head: h, Refs: refs}); err != nil {
+			if err := fn(&model.Manifest{Head: h, Refs: refs, Marks: marks}); err != nil {
 				return err
 			}
 		}

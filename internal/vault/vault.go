@@ -21,6 +21,7 @@ import (
 	"github.com/snclabs/ctxvault/internal/backend"
 	"github.com/snclabs/ctxvault/internal/chunker"
 	"github.com/snclabs/ctxvault/internal/chunkstore"
+	"github.com/snclabs/ctxvault/internal/marks"
 	"github.com/snclabs/ctxvault/internal/metrics"
 	"github.com/snclabs/ctxvault/internal/model"
 )
@@ -43,8 +44,16 @@ type Options struct {
 	PeerTimeout     time.Duration
 	ReplicateOnRead bool
 	GCGrace         time.Duration
-	Logger          *slog.Logger
-	Metrics         *metrics.Registry
+	// SentenceMarks stores a fingerprint per sentence of text contexts, so
+	// that contexts sharing a sentence are related.
+	SentenceMarks bool
+	MarkMinChars  int
+	MaxMarks      int
+	// LookupCacheTTL, when positive, keeps the address maps read for lookups
+	// in memory that long (never on disk).
+	LookupCacheTTL time.Duration
+	Logger         *slog.Logger
+	Metrics        *metrics.Registry
 }
 
 // Named is a configured database.
@@ -67,6 +76,9 @@ type Vault struct {
 
 	verMu   sync.Mutex
 	lastVer int64
+
+	cacheMu sync.Mutex
+	cache   map[string]*nsCache
 
 	nodesMu sync.Mutex
 	nodes   map[string]string // node id -> URL
@@ -179,6 +191,9 @@ type PutResult struct {
 	Manifest  *model.Manifest   `json:"manifest"`
 	NewChunks int               `json:"new_chunks"`
 	Backends  map[string]string `json:"backends"`
+	// MarksSampled is true when the context has more sentences than
+	// limits.max_marks and only a sample of their marks was kept.
+	MarksSampled bool `json:"marks_sampled,omitempty"`
 }
 
 // Put stores a context.
@@ -232,6 +247,8 @@ func (v *Vault) Put(ctx context.Context, req PutRequest) (*PutResult, error) {
 		prev = end
 	}
 	m.Root = address.Root(addrs, sizes)
+	sampled := false
+	m.Marks, sampled = v.marksOf(req.Data)
 	now := time.Now().UnixMilli()
 	m.CreatedMs, m.UpdatedMs = now, now
 	v.m.Inc("ctxvault_chunks_written_total", "Chunks written to the local store (new) or found there already (dedup).", uint64(newChunks), "result", "new")
@@ -240,9 +257,9 @@ func (v *Vault) Put(ctx context.Context, req PutRequest) (*PutResult, error) {
 	results, err := v.writeMapping(ctx, m)
 	v.m.Observe("ctxvault_put_seconds", "Time to store a context.", time.Since(start))
 	if err != nil {
-		return &PutResult{Manifest: m, NewChunks: newChunks, Backends: results}, err
+		return &PutResult{Manifest: m, NewChunks: newChunks, Backends: results, MarksSampled: sampled}, err
 	}
-	return &PutResult{Manifest: m, NewChunks: newChunks, Backends: results}, nil
+	return &PutResult{Manifest: m, NewChunks: newChunks, Backends: results, MarksSampled: sampled}, nil
 }
 
 // chunking merges requested options over the configured ones and resolves
@@ -325,6 +342,35 @@ func (v *Vault) QueryAddresses(data []byte, contentType string, req chunker.Opti
 	return out, nil
 }
 
+// marksOf returns the sentence marks to store with data.
+func (v *Vault) marksOf(data []byte) (model.Marks, bool) {
+	if !v.opt.SentenceMarks {
+		return nil, false
+	}
+	return marks.Of(v.store.Addresser(), data, marks.Options{MinChars: v.opt.MarkMinChars, Max: v.opt.MaxMarks})
+}
+
+// QueryOf returns what to look up for a context given as a query: its
+// addresses under every strategy (QueryAddresses) and the marks of all its
+// sentences.
+func (v *Vault) QueryOf(data []byte, contentType string, req chunker.Options) (Query, error) {
+	addrs, err := v.QueryAddresses(data, contentType, req)
+	if err != nil {
+		return Query{}, err
+	}
+	q := Query{Addresses: addrs}
+	if v.opt.SentenceMarks {
+		q.Marks, _ = marks.Of(v.store.Addresser(), data, marks.Options{MinChars: v.opt.MarkMinChars})
+	}
+	return q, nil
+}
+
+// SharedSentences returns the sentences of a matched context's content that
+// the query of res also contains, at most 20.
+func (v *Vault) SharedSentences(res *LookupResult, content []byte) []string {
+	return marks.Shared(v.store.Addresser(), content, v.opt.MarkMinChars, res.marks, 20)
+}
+
 // ContentAddresses returns the addresses of m without its separator chunks
 // (whitespace only), in order and without repeats.
 func (v *Vault) ContentAddresses(ctx context.Context, m *model.Manifest) []string {
@@ -352,8 +398,7 @@ func (v *Vault) Related(ctx context.Context, ns, id string, namespaces []string,
 	if err != nil {
 		return nil, nil, err
 	}
-	addrs := v.ContentAddresses(ctx, m)
-	res, err := v.Lookup(ctx, addrs, namespaces, withRefs)
+	res, err := v.Find(ctx, Query{Addresses: v.ContentAddresses(ctx, m), Marks: m.Marks, Namespaces: namespaces, WithRefs: withRefs})
 	if err != nil {
 		return m, nil, err
 	}
@@ -370,15 +415,27 @@ func (v *Vault) Related(ctx context.Context, ns, id string, namespaces []string,
 // Match is a context that shares at least one address with a lookup.
 type Match struct {
 	model.Head
-	Matched []string         `json:"matched"`
-	Refs    []model.ChunkRef `json:"refs,omitempty"`
+	Matched          []string         `json:"matched"`
+	MatchedSentences int              `json:"matched_sentences,omitempty"`
+	Refs             []model.ChunkRef `json:"refs,omitempty"`
+}
+
+// Query is what a lookup searches for: a context matches when its address
+// map holds at least one of the addresses or one of the sentence marks.
+type Query struct {
+	Addresses  []string
+	Marks      model.Marks
+	Namespaces []string // all when empty
+	WithRefs   bool
 }
 
 // LookupResult lists every matching context.
 type LookupResult struct {
-	Queried int     `json:"queried"`
-	Scanned int     `json:"scanned"`
-	Matches []Match `json:"matches"`
+	Queried          int     `json:"queried"`
+	QueriedSentences int     `json:"queried_sentences,omitempty"`
+	Scanned          int     `json:"scanned"`
+	Matches          []Match `json:"matches"`
+	marks            map[uint64]bool
 }
 
 // Lookup returns every context, in the given namespaces (all when none),
@@ -386,17 +443,28 @@ type LookupResult struct {
 // enough, and every such context is returned. Matched lists the shared
 // addresses in the order they appear in the context.
 func (v *Vault) Lookup(ctx context.Context, addrs []string, namespaces []string, withRefs bool) (*LookupResult, error) {
+	return v.Find(ctx, Query{Addresses: addrs, Namespaces: namespaces, WithRefs: withRefs})
+}
+
+// Find returns every context that shares at least one address or one
+// sentence mark with the query, sorted by namespace and id.
+func (v *Vault) Find(ctx context.Context, q Query) (*LookupResult, error) {
 	want := map[string]bool{}
-	for _, a := range addrs {
+	for _, a := range q.Addresses {
 		if !address.Valid(a) {
 			return nil, fmt.Errorf("address %q: not a chunk address", a)
 		}
 		want[a] = true
 	}
-	res := &LookupResult{Queried: len(want), Matches: []Match{}}
-	if len(want) == 0 {
+	wantMarks := make(map[uint64]bool, len(q.Marks))
+	for _, m := range q.Marks {
+		wantMarks[m] = true
+	}
+	res := &LookupResult{Queried: len(want), QueriedSentences: len(wantMarks), Matches: []Match{}, marks: wantMarks}
+	if len(want) == 0 && len(wantMarks) == 0 {
 		return res, nil
 	}
+	namespaces, withRefs := q.Namespaces, q.WithRefs
 	if len(namespaces) == 0 {
 		nss, err := v.Namespaces(ctx)
 		if err != nil {
@@ -415,10 +483,21 @@ func (v *Vault) Lookup(ctx context.Context, addrs []string, namespaces []string,
 				matched = append(matched, r.Address)
 			}
 		}
-		if len(matched) == 0 {
+		sentences := 0
+		if len(wantMarks) > 0 {
+			for _, mk := range m.Marks {
+				if wantMarks[mk] {
+					sentences++
+				}
+			}
+		}
+		if len(matched) == 0 && sentences == 0 {
 			return
 		}
-		mt := Match{Head: m.Head, Matched: matched}
+		if matched == nil {
+			matched = []string{}
+		}
+		mt := Match{Head: m.Head, Matched: matched, MatchedSentences: sentences}
 		if withRefs {
 			mt.Refs = m.Refs
 		}
@@ -432,6 +511,13 @@ func (v *Vault) Lookup(ctx context.Context, addrs []string, namespaces []string,
 			return nil, err
 		}
 	}
+	sort.Slice(res.Matches, func(i, j int) bool {
+		a, b := res.Matches[i], res.Matches[j]
+		if a.Namespace != b.Namespace {
+			return a.Namespace < b.Namespace
+		}
+		return a.ID < b.ID
+	})
 	v.m.Inc("ctxvault_lookups_total", "Overlap lookups by address.", 1)
 	return res, nil
 }
@@ -440,6 +526,69 @@ func (v *Vault) Lookup(ctx context.Context, addrs []string, namespaces []string,
 // database that answers: in one streaming pass where the database supports
 // it, otherwise listed page by page and read with 16 requests in flight.
 func (v *Vault) scan(ctx context.Context, ns string, fn func(*model.Manifest)) error {
+	if v.opt.LookupCacheTTL <= 0 {
+		return v.scanFresh(ctx, ns, fn)
+	}
+	v.cacheMu.Lock()
+	c := v.cache[ns]
+	if c != nil && time.Since(c.at) < v.opt.LookupCacheTTL {
+		items := make([]*model.Manifest, 0, len(c.items))
+		for _, m := range c.items {
+			items = append(items, m)
+		}
+		v.cacheMu.Unlock()
+		for _, m := range items {
+			fn(m)
+		}
+		return nil
+	}
+	v.cacheMu.Unlock()
+	fresh := &nsCache{at: time.Now(), items: map[string]*model.Manifest{}}
+	err := v.scanFresh(ctx, ns, func(m *model.Manifest) {
+		fresh.items[m.ID] = m
+		fn(m)
+	})
+	if err != nil {
+		return err
+	}
+	v.cacheMu.Lock()
+	if v.cache == nil {
+		v.cache = map[string]*nsCache{}
+	}
+	v.cache[ns] = fresh
+	v.cacheMu.Unlock()
+	return nil
+}
+
+// nsCache holds the address maps of one namespace as read for a lookup.
+type nsCache struct {
+	at    time.Time
+	items map[string]*model.Manifest
+}
+
+// cachePut and cacheDrop keep a cached namespace in step with this node's
+// own writes; writes by other nodes show up when the cache expires.
+func (v *Vault) cachePut(m *model.Manifest) {
+	v.cacheMu.Lock()
+	if c := v.cache[m.Namespace]; c != nil {
+		if cur := c.items[m.ID]; cur == nil || cur.Version < m.Version {
+			cp := *m
+			c.items[m.ID] = &cp
+		}
+	}
+	v.cacheMu.Unlock()
+}
+
+func (v *Vault) cacheDrop(ns, id string) {
+	v.cacheMu.Lock()
+	if c := v.cache[ns]; c != nil {
+		delete(c.items, id)
+	}
+	v.cacheMu.Unlock()
+}
+
+// scanFresh reads the namespace from a mapping database.
+func (v *Vault) scanFresh(ctx context.Context, ns string, fn func(*model.Manifest)) error {
 	var firstErr error
 	for _, b := range v.backends {
 		if err := v.ensure(ctx, b, ns); err != nil {
@@ -563,6 +712,7 @@ func (v *Vault) writeMapping(ctx context.Context, m *model.Manifest) (map[string
 	if !met {
 		return results, &BackendError{Policy: v.opt.WritePolicy, Results: results}
 	}
+	v.cachePut(m)
 	return results, nil
 }
 
@@ -692,41 +842,155 @@ func (v *Vault) Namespaces(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// Adopt stores a manifest brought from elsewhere as a context of this node:
-// every chunk must already be in the local store; the node becomes this
-// one and the version moves above the one it had, so it replaces older
-// copies in shared databases and is superseded by newer ones.
-func (v *Vault) Adopt(ctx context.Context, m *model.Manifest) (map[string]string, error) {
-	if err := model.ValidNamespace(m.Namespace); err != nil {
-		return nil, err
-	}
-	if err := model.ValidID(m.ID); err != nil {
-		return nil, err
-	}
+// rehome reads every chunk of m (from the local store, or the node that
+// wrote it), makes sure each is stored here under an address of this node's
+// current addressing, and returns the chunk list with those addresses, the
+// addresses that were replaced, and the content.
+func (v *Vault) rehome(ctx context.Context, m *model.Manifest) (refs []model.ChunkRef, replaced []string, content []byte, err error) {
+	a := v.store.Addresser()
+	refs = make([]model.ChunkRef, len(m.Refs))
+	content = make([]byte, 0, m.Bytes)
 	var off int64
-	addrs := make([]string, len(m.Refs))
-	sizes := make([]int64, len(m.Refs))
 	for i, r := range m.Refs {
-		if r.Offset != off || !v.store.Has(r.Address) {
-			return nil, fmt.Errorf("context %s/%s: chunk %d (%s) is missing or out of place", m.Namespace, m.ID, i, r.Address)
+		if r.Offset != off {
+			return nil, nil, nil, fmt.Errorf("context %s/%s: chunk %d is out of place", m.Namespace, m.ID, i)
 		}
-		addrs[i], sizes[i] = r.Address, r.Size
+		data, err := v.chunk(ctx, m.Node, r.Address)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("context %s/%s: chunk %d (%s): %w", m.Namespace, m.ID, i, r.Address, err)
+		}
+		if int64(len(data)) != r.Size {
+			return nil, nil, nil, fmt.Errorf("context %s/%s: chunk %d has %d bytes, the map says %d", m.Namespace, m.ID, i, len(data), r.Size)
+		}
+		addr := r.Address
+		if a.Foreign(addr) {
+			addr = a.Of(data)
+		}
+		if addr != r.Address {
+			if _, _, err := v.store.Put(data); err != nil {
+				return nil, nil, nil, err
+			}
+			replaced = append(replaced, r.Address)
+		} else if !v.store.Has(addr) {
+			if _, err := v.store.PutAddr(addr, data); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+		refs[i] = model.ChunkRef{Address: addr, Offset: off, Size: r.Size}
+		content = append(content, data...)
 		off += r.Size
 	}
-	if off != m.Bytes || address.Root(addrs, sizes) != m.Root {
-		return nil, fmt.Errorf("context %s/%s: the chunk list does not match its root address", m.Namespace, m.ID)
+	if off != m.Bytes {
+		return nil, nil, nil, fmt.Errorf("context %s/%s: the chunks cover %d bytes, the head says %d", m.Namespace, m.ID, off, m.Bytes)
+	}
+	return refs, replaced, content, nil
+}
+
+func rootOf(refs []model.ChunkRef) string {
+	addrs := make([]string, len(refs))
+	sizes := make([]int64, len(refs))
+	for i, r := range refs {
+		addrs[i], sizes[i] = r.Address, r.Size
+	}
+	return address.Root(addrs, sizes)
+}
+
+// Adopt stores a manifest brought from elsewhere as a context of this node.
+// Its chunks must be readable here (in the local store, or from the node it
+// names). Chunks whose addresses were made with another key, or without one,
+// are stored again under this node's addressing, and the sentence marks are
+// computed again, so an adopted context is like one stored here. The version
+// moves above the one it had. The addresses that were replaced are returned.
+func (v *Vault) Adopt(ctx context.Context, m *model.Manifest) (map[string]string, []string, error) {
+	if err := model.ValidNamespace(m.Namespace); err != nil {
+		return nil, nil, err
+	}
+	if err := model.ValidID(m.ID); err != nil {
+		return nil, nil, err
+	}
+	if rootOf(m.Refs) != m.Root {
+		return nil, nil, fmt.Errorf("context %s/%s: the chunk list does not match its root address", m.Namespace, m.ID)
+	}
+	refs, replaced, content, err := v.rehome(ctx, m)
+	if err != nil {
+		return nil, nil, err
 	}
 	c := *m
+	c.Refs = refs
+	c.Root = rootOf(refs)
+	c.Marks, _ = v.marksOf(content)
 	c.Node = v.opt.Node.ID
 	c.Chunks = len(c.Refs)
 	c.UpdatedMs = time.Now().UnixMilli()
-	floor := m.Version
 	v.verMu.Lock()
-	if v.lastVer < floor {
-		v.lastVer = floor
+	if v.lastVer < m.Version {
+		v.lastVer = m.Version
 	}
 	v.verMu.Unlock()
-	return v.writeMapping(ctx, &c)
+	results, err := v.writeMapping(ctx, &c)
+	return results, replaced, err
+}
+
+// ReaddressReport summarizes a Readdress run.
+type ReaddressReport struct {
+	DryRun   bool              `json:"dry_run"`
+	Keyed    bool              `json:"keyed"`
+	Scanned  int               `json:"scanned"`
+	Contexts int               `json:"contexts_changed"`
+	Chunks   int               `json:"chunks_readdressed"`
+	Failed   map[string]string `json:"failed,omitempty"`
+}
+
+// Readdress rewrites every context whose chunk addresses were not made with
+// this node's current addressing: plain addresses after an address key was
+// set, or addresses under an earlier key (storage.previous_address_keys).
+// Each such chunk is stored again under its new address and the context's
+// map is written with a new version; the old chunk files are removed by the
+// next garbage collection. A dry run counts the contexts that may need it.
+func (v *Vault) Readdress(ctx context.Context, namespaces []string, dryRun bool) (*ReaddressReport, error) {
+	a := v.store.Addresser()
+	rep := &ReaddressReport{DryRun: dryRun, Keyed: a.Keyed(), Failed: map[string]string{}}
+	if len(namespaces) == 0 {
+		nss, err := v.Namespaces(ctx)
+		if err != nil {
+			return nil, err
+		}
+		namespaces = nss
+	}
+	for _, ns := range namespaces {
+		var todo []*model.Manifest
+		err := v.scanFresh(ctx, ns, func(m *model.Manifest) {
+			rep.Scanned++
+			for _, r := range m.Refs {
+				if a.Foreign(r.Address) {
+					todo = append(todo, m)
+					return
+				}
+			}
+		})
+		if err != nil {
+			return rep, err
+		}
+		for _, m := range todo {
+			if dryRun {
+				rep.Contexts++
+				continue
+			}
+			_, replaced, err := v.Adopt(ctx, m)
+			if err != nil {
+				rep.Failed[m.Namespace+"/"+m.ID] = err.Error()
+				continue
+			}
+			if len(replaced) > 0 {
+				rep.Contexts++
+				rep.Chunks += len(replaced)
+			}
+		}
+	}
+	if len(rep.Failed) == 0 {
+		rep.Failed = nil
+	}
+	return rep, nil
 }
 
 // Content returns the bytes of a stored context, put back together from its
@@ -843,6 +1107,7 @@ func (v *Vault) Delete(ctx context.Context, ns, id string) (bool, map[string]str
 	if err := model.ValidID(id); err != nil {
 		return false, nil, err
 	}
+	v.cacheDrop(ns, id)
 	results := map[string]string{}
 	found := false
 	var failed bool
