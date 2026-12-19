@@ -19,10 +19,10 @@ services:
     build:
       context: ../..
       args:
-        VERSION: ${CTXVAULT_VERSION:-0.1.0}
+        VERSION: ${CTXVAULT_VERSION:-0.2.0}
         DRIVER_VERSIONS: ${CTXVAULT_DRIVER_VERSIONS:-}
         BUILD_TAGS: ${CTXVAULT_BUILD_TAGS:-}
-    image: ${CTXVAULT_IMAGE:-ctxvault:0.1.0}
+    image: ${CTXVAULT_IMAGE:-ctxvault:0.2.0}
     restart: unless-stopped
     # Optional: any CTXVAULT_<PATH>=value line in ctxvault-env.list reaches
     # the server (for example CTXVAULT_LOG__LEVEL=debug). See ctxvault-env.list.example.

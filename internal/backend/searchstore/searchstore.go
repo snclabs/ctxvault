@@ -6,8 +6,8 @@
 // Indexes (lower-case names from the configured template):
 //
 //	<contexts>  one document per context, id "<ns>:<id>": head fields
-//	            (keywords and numbers) and the chunk list (kept in _source,
-//	            not indexed)
+//	            (keywords and numbers) and "map", the whole address list as
+//	            one binary value (kept in _source, not indexed)
 //	<meta>      documents "schema", "node:<id>", "ns:<name>"
 //
 // Index mappings carry _meta.owner = "ctxvault"; an index without it is
@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/snclabs/ctxvault/internal/backend"
+	"github.com/snclabs/ctxvault/internal/chunkmap"
 	"github.com/snclabs/ctxvault/internal/model"
 	"github.com/snclabs/ctxvault/internal/naming"
 	"github.com/snclabs/ctxvault/internal/version"
@@ -174,7 +175,7 @@ var contextsMapping = map[string]any{
 		"node": map[string]string{"type": "keyword"}, "created_ms": map[string]string{"type": "long"},
 		"updated_ms": map[string]string{"type": "long"},
 		"labels":     map[string]any{"type": "object", "enabled": false},
-		"chunks":     map[string]any{"type": "object", "enabled": false},
+		"map":        map[string]any{"type": "binary"},
 	},
 }
 
@@ -215,6 +216,9 @@ func (s *store) index(ctx context.Context, name string, mapping map[string]any) 
 		}
 		if v.Mappings.Meta.Version > version.Schema {
 			return fmt.Errorf("backend %q: index %s %w (%d; this build writes %d)", s.cfg.Name, name, backend.ErrNewerSchema, v.Mappings.Meta.Version, version.Schema)
+		}
+		if v.Mappings.Meta.Version < version.Schema {
+			return fmt.Errorf("backend %q: index %s %w (%d; this build writes %d): export with the earlier release and import here, or use another prefix", s.cfg.Name, name, backend.ErrOlderSchema, v.Mappings.Meta.Version, version.Schema)
 		}
 	}
 	return nil
@@ -279,12 +283,6 @@ func (s *store) Ensure(ctx context.Context, ns string) error {
 	return err
 }
 
-type chunkDoc struct {
-	A string `json:"a"`
-	O int64  `json:"o"`
-	N int64  `json:"n"`
-}
-
 type ctxDoc struct {
 	NS       string            `json:"ns"`
 	ID       string            `json:"id"`
@@ -298,7 +296,7 @@ type ctxDoc struct {
 	Labels   map[string]string `json:"labels,omitempty"`
 	Created  int64             `json:"created_ms"`
 	Updated  int64             `json:"updated_ms"`
-	Chunks   []chunkDoc        `json:"chunks,omitempty"`
+	Map      []byte            `json:"map,omitempty"` // base64 in JSON, as the binary type expects
 }
 
 func docPath(index, ns, id string) string {
@@ -326,9 +324,8 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 	if err := s.do(ctx, http.MethodGet, docPath(idx, m.Namespace, m.ID)+"?_source_includes=created_ms", nil, &prev); err == nil && prev.Found && prev.Source.Created > 0 {
 		d.Created = prev.Source.Created
 	}
-	d.Chunks = make([]chunkDoc, len(m.Refs))
-	for i, r := range m.Refs {
-		d.Chunks[i] = chunkDoc{A: r.Address, O: r.Offset, N: r.Size}
+	if d.Map, err = chunkmap.Binary(m.Refs); err != nil {
+		return err
 	}
 	q := url.Values{"version": {fmt.Sprint(m.Version)}, "version_type": {"external"}}
 	if s.refresh != "false" {
@@ -359,11 +356,11 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	if err != nil {
 		return nil, err
 	}
-	m := &model.Manifest{Head: out.Source.head(), Refs: make([]model.ChunkRef, len(out.Source.Chunks))}
-	for i, c := range out.Source.Chunks {
-		m.Refs[i] = model.ChunkRef{Address: c.A, Offset: c.O, Size: c.N}
+	refs, err := chunkmap.FromBinary(out.Source.Map, out.Source.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
 	}
-	return m, nil
+	return &model.Manifest{Head: out.Source.head(), Refs: refs}, nil
 }
 
 func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
@@ -407,7 +404,7 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 		filter = append(filter, map[string]any{"range": map[string]any{"id": map[string]any{"gt": after}}})
 	}
 	q := map[string]any{"size": limit, "query": map[string]any{"bool": map[string]any{"filter": filter}},
-		"sort": []any{map[string]any{"id": "asc"}}, "_source": map[string]any{"excludes": []string{"chunks"}}}
+		"sort": []any{map[string]any{"id": "asc"}}, "_source": map[string]any{"excludes": []string{"map"}}}
 	var res searchResult
 	if err := s.do(ctx, http.MethodPost, "/"+idx+"/_search", q, &res); err != nil {
 		return nil, err
@@ -455,7 +452,7 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 		var after []any
 		for {
 			q := map[string]any{"size": 500, "sort": []any{map[string]any{"ns": "asc"}, map[string]any{"id": "asc"}},
-				"_source": []string{"chunks.a"}}
+				"_source": []string{"bytes", "map"}}
 			if after != nil {
 				q["search_after"] = after
 			}
@@ -464,8 +461,12 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 				return err
 			}
 			for _, h := range res.Hits.Hits {
-				for _, c := range h.Source.Chunks {
-					if err := fn(c.A); err != nil {
+				refs, err := chunkmap.FromBinary(h.Source.Map, h.Source.Bytes)
+				if err != nil {
+					return err
+				}
+				for _, c := range refs {
+					if err := fn(c.Address); err != nil {
 						return err
 					}
 				}

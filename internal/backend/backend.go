@@ -238,6 +238,9 @@ func CheckDriverVersion(k *Kind, want string) error {
 var (
 	ErrForeignObject = errors.New("exists but was not created by CtxVault")
 	ErrNewerSchema   = errors.New("was written by a newer CtxVault schema")
+	// ErrOlderSchema means the objects hold an earlier layout; move the data
+	// with a bundle (docs/operations.md) or use another prefix.
+	ErrOlderSchema = errors.New("holds an earlier CtxVault schema")
 )
 
 // Timeout returns a context bounded by the backend's operation timeout.

@@ -15,7 +15,7 @@ func TestNamesFollowEachDatabase(t *testing.T) {
 		t.Fatalf("postgres per namespace: %+v", l)
 	}
 	l, _ = For("redis", "{prefix}:{object}", "cv", "", false)
-	if l.Chunks != "cv:chunks" {
+	if l.Index != "cv:index" {
 		t.Fatalf("redis keeps ':': %+v", l)
 	}
 	l, _ = For("elasticsearch", "", "CV", "", false)

@@ -1,4 +1,4 @@
-{"time":"2026-12-19T13:00:55.867412654+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"chunks":"ctxvault_chunks","contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
+{"time":"2026-12-19T15:43:24.914652756+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
 ok    stored bytes read back unchanged
 ok    node id unchanged after restart
 ok    chunk files unchanged after restart (48)
@@ -7,7 +7,7 @@ ok    bytes unchanged after restart
 ok    a second copy adds no chunk
 ok    listing
 ok    gc keeps chunks still used by another context
-{"time":"2026-12-19T13:00:56.421313732+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"chunks":"ctxvault_chunks","contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
+{"time":"2026-12-19T15:43:25.421803349+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
 ok    offline import of the exported bundle
 ok    bytes served by the new installation
 ok    same addresses, now owned by the new node

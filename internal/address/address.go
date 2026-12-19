@@ -51,6 +51,11 @@ func Digest(s string) ([]byte, bool) {
 	return b, err == nil && len(b) == sha256.Size
 }
 
+// FromDigest returns the address of a 32-byte SHA-256 digest.
+func FromDigest(d []byte) string {
+	return Prefix + enc.EncodeToString(d)
+}
+
 // Root returns the address of an ordered list of chunk addresses and sizes,
 // which identifies the whole context: two contexts have the same root
 // exactly when they hold the same bytes split the same way.

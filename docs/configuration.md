@@ -70,7 +70,7 @@ environment variable) or `*_file` (a file, relative to the configuration).
 | `kind` | — | See [databases.md](databases.md); aliases such as `mariadb`, `valkey`, `opensearch` work |
 | `dsn` / `dsn_env` / `dsn_file` | — | Connection string |
 | `prefix` | `ctxvault` | First part of every name |
-| `template` | `{prefix}_{object}` | `{prefix}`, `{namespace}`, `{object}` (contexts, chunks, index, meta, nodes) |
+| `template` | `{prefix}_{object}` | `{prefix}`, `{namespace}`, `{object}` (contexts, index, meta, nodes) |
 | `per_namespace` | `false` | Separate tables/collections per namespace, created on first use |
 | `auto_create` | `true` | Create missing schemas, tables, indexes, collections, keyspaces, keys |
 | `schema` | `""` | SQL schema (PostgreSQL, SQL Server, Oracle owner, MySQL database), MongoDB database, Cassandra keyspace |

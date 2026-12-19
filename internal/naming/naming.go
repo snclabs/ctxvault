@@ -2,7 +2,7 @@
 // index and key names that are valid in each kind of database.
 //
 // A template may use {prefix}, {namespace} and {object}. The object is one of
-// contexts, chunks, index, meta and nodes. The result is cleaned for the
+// contexts, index, meta and nodes. The result is cleaned for the
 // target: characters the database does not accept become '_', the case
 // follows the database's convention, a leading digit or underscore gets a
 // letter in front, and a name longer than the database allows is shortened
@@ -20,7 +20,6 @@ import (
 // Objects a backend names.
 const (
 	Contexts = "contexts"
-	Chunks   = "chunks"
 	Index    = "index"
 	Meta     = "meta"
 	Nodes    = "nodes"
@@ -110,11 +109,11 @@ func Clean(r Rule, raw string) string {
 
 // Layout names every object of one backend for one namespace.
 type Layout struct {
-	Contexts, Chunks, Index, Meta, Nodes string
+	Contexts, Index, Meta, Nodes string
 }
 
 // For returns the layout of a backend. With per-namespace layout the
-// contexts, chunks and index objects carry the namespace.
+// contexts and index objects carry the namespace.
 func For(kind, template, prefix, namespace string, perNamespace bool) (Layout, error) {
 	t := template
 	if t == "" {
@@ -137,7 +136,6 @@ func For(kind, template, prefix, namespace string, perNamespace bool) (Layout, e
 		return n
 	}
 	l.Contexts = name(t, Contexts)
-	l.Chunks = name(t, Chunks)
 	l.Index = name(t, Index)
 	// Meta and nodes are shared by all namespaces: the same template
 	// without the namespace part.

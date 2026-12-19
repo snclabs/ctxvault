@@ -30,3 +30,23 @@ func TestShippedConfigurations(t *testing.T) {
 		}
 	}
 }
+
+// A relative SQLite path belongs to the configuration's directory, not to
+// the directory the server happens to be started from.
+func TestSQLitePathFollowsConfig(t *testing.T) {
+	c := config.Default()
+	c.Dir = "/etc/ctxvault"
+	for in, want := range map[string]string{
+		"data/mapping.db":          "/etc/ctxvault/data/mapping.db",
+		"file:data/m.db?_txlock=x": "/etc/ctxvault/data/m.db?_txlock=x",
+		"/var/lib/ctxvault/m.db":   "/var/lib/ctxvault/m.db",
+		":memory:":                 ":memory:",
+	} {
+		if got := sqlitePath(c, "sqlite", in); got != filepath.FromSlash(want) && got != want {
+			t.Errorf("%s -> %s, want %s", in, got, want)
+		}
+	}
+	if got := sqlitePath(c, "postgres", "data/x"); got != "data/x" {
+		t.Errorf("non-sqlite DSN changed: %s", got)
+	}
+}

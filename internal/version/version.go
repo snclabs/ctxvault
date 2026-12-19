@@ -4,7 +4,7 @@ package version
 
 // Set at build time with -ldflags "-X github.com/snclabs/ctxvault/internal/version.Version=...".
 var (
-	Version = "0.1.0"
+	Version = "0.2.0"
 	Commit  = "unknown"
 	Date    = "unknown"
 )
@@ -14,7 +14,7 @@ const (
 	API = 1
 	// Schema is the version of the tables, keys and documents written to
 	// mapping databases. A database holding a newer schema is refused.
-	Schema = 1
+	Schema = 2
 	// ChunkFormat is the version of the local chunk file format.
 	ChunkFormat = 1
 	// Config is the version of the configuration file format.

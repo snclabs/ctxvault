@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
@@ -20,10 +21,13 @@ type dialect struct {
 	bigint  string
 	// limit appends a row limit to a query that ends with ORDER BY.
 	limit func(q string, n int) string
-	// insertRows builds one statement inserting n rows into table.
-	insertRows func(table string, cols []string, n, from int) string
-	// maxRows is the most rows one insert statement carries.
-	maxRows int
+	// bigText is the column type of the chunk map (up to a few MB of ASCII).
+	bigText string
+	// bindText wraps a large string for binding (Oracle needs a CLOB value).
+	bindText func(string) any
+	// scanText returns a scan destination for a large text column and a
+	// function that reads the scanned string.
+	scanText func() (any, func() string)
 	// createSchema creates a schema or database when missing; "" when the
 	// database has no such notion.
 	createSchema func(name string) string
@@ -50,37 +54,8 @@ func errHas(err error, subs ...string) bool {
 	return false
 }
 
-func valuesRows(table string, cols []string, n, from int, ph func(int) string, q func(string) string) string {
-	var b strings.Builder
-	b.WriteString("INSERT INTO ")
-	b.WriteString(table)
-	b.WriteString(" (")
-	for i, c := range cols {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		b.WriteString(q(c))
-	}
-	b.WriteString(") VALUES ")
-	k := from
-	for r := 0; r < n; r++ {
-		if r > 0 {
-			b.WriteString(", ")
-		}
-		b.WriteByte('(')
-		for c := range cols {
-			if c > 0 {
-				b.WriteString(", ")
-			}
-			k++
-			b.WriteString(ph(k))
-		}
-		b.WriteByte(')')
-	}
-	return b.String()
-}
-
 var postgres = &dialect{
+	bigText: "TEXT",
 	kind:    "postgres",
 	driver:  "pgx",
 	quote:   dq,
@@ -88,7 +63,6 @@ var postgres = &dialect{
 	varchar: func(n int) string { return fmt.Sprintf("VARCHAR(%d)", n) },
 	bigint:  "BIGINT",
 	limit:   func(q string, n int) string { return q + " LIMIT " + strconv.Itoa(n) },
-	maxRows: 500,
 	createSchema: func(name string) string {
 		return "CREATE SCHEMA IF NOT EXISTS " + dq(name)
 	},
@@ -96,24 +70,18 @@ var postgres = &dialect{
 	exists:    func(err error) bool { return errHas(err, "42p07", "already exists") },
 }
 
-func init() {
-	postgres.insertRows = func(t string, cols []string, n, from int) string {
-		return valuesRows(t, cols, n, from, postgres.ph, postgres.quote)
-	}
-}
-
 func bq(s string) string { return "`" + strings.ReplaceAll(s, "`", "``") + "`" }
 
 var mysqlDialect = &dialect{
-	kind:   "mysql",
-	driver: "mysql",
-	quote:  bq,
-	ph:     func(int) string { return "?" },
+	bigText: "LONGTEXT CHARACTER SET ascii COLLATE ascii_bin",
+	kind:    "mysql",
+	driver:  "mysql",
+	quote:   bq,
+	ph:      func(int) string { return "?" },
 	// ASCII keeps keys small enough for InnoDB's index limit.
 	varchar:     func(n int) string { return fmt.Sprintf("VARCHAR(%d) CHARACTER SET ascii COLLATE ascii_bin", n) },
 	bigint:      "BIGINT",
 	limit:       func(q string, n int) string { return q + " LIMIT " + strconv.Itoa(n) },
-	maxRows:     500,
 	tableSuffix: " ENGINE=InnoDB",
 	createSchema: func(name string) string {
 		return "CREATE DATABASE IF NOT EXISTS " + bq(name)
@@ -122,17 +90,12 @@ var mysqlDialect = &dialect{
 	exists:    func(err error) bool { return errHas(err, "1050", "1061", "already exists", "duplicate key name") },
 }
 
-func init() {
-	mysqlDialect.insertRows = func(t string, cols []string, n, from int) string {
-		return valuesRows(t, cols, n, from, mysqlDialect.ph, mysqlDialect.quote)
-	}
-}
-
 // Oracle folds unquoted names to upper case; quoting upper-case names keeps
 // them usable unquoted by people querying the tables.
 func oq(s string) string { return dq(strings.ToUpper(s)) }
 
 var oracle = &dialect{
+	bigText: "CLOB",
 	kind:    "oracle",
 	driver:  "oracle",
 	quote:   oq,
@@ -142,34 +105,6 @@ var oracle = &dialect{
 	limit: func(q string, n int) string {
 		return q + " FETCH FIRST " + strconv.Itoa(n) + " ROWS ONLY"
 	},
-	insertRows: func(t string, cols []string, n, from int) string {
-		var b strings.Builder
-		b.WriteString("INSERT ALL")
-		k := from
-		for r := 0; r < n; r++ {
-			b.WriteString(" INTO ")
-			b.WriteString(t)
-			b.WriteString(" (")
-			for i, c := range cols {
-				if i > 0 {
-					b.WriteString(", ")
-				}
-				b.WriteString(oq(c))
-			}
-			b.WriteString(") VALUES (")
-			for i := range cols {
-				if i > 0 {
-					b.WriteString(", ")
-				}
-				k++
-				b.WriteString(":" + strconv.Itoa(k))
-			}
-			b.WriteByte(')')
-		}
-		b.WriteString(" SELECT 1 FROM DUAL")
-		return b.String()
-	},
-	maxRows:   100,
 	duplicate: func(err error) bool { return errHas(err, "ora-00001") },
 	exists:    func(err error) bool { return errHas(err, "ora-00955", "ora-01408") },
 }
@@ -177,6 +112,7 @@ var oracle = &dialect{
 func sq(s string) string { return "[" + strings.ReplaceAll(s, "]", "]]") + "]" }
 
 var sqlserver = &dialect{
+	bigText: "VARCHAR(MAX)",
 	kind:    "sqlserver",
 	driver:  "sqlserver",
 	quote:   sq,
@@ -186,8 +122,6 @@ var sqlserver = &dialect{
 	limit: func(q string, n int) string {
 		return q + " OFFSET 0 ROWS FETCH NEXT " + strconv.Itoa(n) + " ROWS ONLY"
 	},
-	// 2100 parameters per statement at most: 7 columns x 250 rows.
-	maxRows: 250,
 	createSchema: func(name string) string {
 		lit := strings.ReplaceAll(name, "'", "''")
 		return "IF SCHEMA_ID(N'" + lit + "') IS NULL EXEC(N'CREATE SCHEMA " + strings.ReplaceAll(sq(name), "'", "''") + "')"
@@ -196,13 +130,8 @@ var sqlserver = &dialect{
 	exists:    func(err error) bool { return errHas(err, "2714", "1913", "already an object named", "already exists") },
 }
 
-func init() {
-	sqlserver.insertRows = func(t string, cols []string, n, from int) string {
-		return valuesRows(t, cols, n, from, sqlserver.ph, sqlserver.quote)
-	}
-}
-
 var sqlite = &dialect{
+	bigText:   "TEXT",
 	kind:      "sqlite",
 	driver:    "sqlite",
 	quote:     dq,
@@ -210,13 +139,22 @@ var sqlite = &dialect{
 	varchar:   func(n int) string { return "TEXT" },
 	bigint:    "INTEGER",
 	limit:     func(q string, n int) string { return q + " LIMIT " + strconv.Itoa(n) },
-	maxRows:   500,
 	duplicate: func(err error) bool { return errHas(err, "unique constraint", "constraint failed: unique") },
 	exists:    func(err error) bool { return errHas(err, "already exists") },
 }
 
+func plainText(v string) any { return v }
+
+func scanString() (any, func() string) {
+	var ns sql.NullString
+	return &ns, func() string { return ns.String }
+}
+
 func init() {
-	sqlite.insertRows = func(t string, cols []string, n, from int) string {
-		return valuesRows(t, cols, n, from, sqlite.ph, sqlite.quote)
+	for _, d := range []*dialect{postgres, mysqlDialect, sqlserver, sqlite} {
+		d.bindText, d.scanText = plainText, scanString
+	}
+	if oracle.bindText == nil { // set by driver_oracle.go when the driver is compiled in
+		oracle.bindText, oracle.scanText = plainText, scanString
 	}
 }

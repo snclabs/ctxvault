@@ -6,19 +6,20 @@
 // Tables (names from the configured template), both on-demand capacity:
 //
 //	<contexts>  pk (S, hash), sk (S, range)
-//	            pk "C#<ns>#<id>"  sk "#head"                 head fields
-//	            pk "C#<ns>#<id>"  sk "P#<version>#<page>"    chunk list pages
-//	            pk "N#<ns>"       sk "<id>"                  head fields, for listing
+//	            pk "C#<ns>#<id>"  sk "#head"  one item per context: head fields
+//	                                          and "map", the whole address list
+//	                                          as one binary value (package chunkmap)
+//	            pk "N#<ns>"       sk "<id>"   head fields, for listing
 //	<meta>      pk (S, hash): "schema", "node#<id>", "ns#<name>"
 //
-// A write stores the pages of the new version, then moves the head with a
-// condition that the stored version is older, then removes the pages of the
-// previous version.
+// A write replaces the item under the condition that the stored version is
+// older. An item is at most 400 KB, which holds about 10,000 chunks.
 package dynamostore
 
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,7 @@ import (
 	"time"
 
 	"github.com/snclabs/ctxvault/internal/backend"
+	"github.com/snclabs/ctxvault/internal/chunkmap"
 	"github.com/snclabs/ctxvault/internal/model"
 	"github.com/snclabs/ctxvault/internal/naming"
 	"github.com/snclabs/ctxvault/internal/version"
@@ -41,7 +43,8 @@ func init() {
 	backend.Register(&backend.Kind{Name: "dynamodb", Aliases: []string{"dynamo"}, New: newStore})
 }
 
-const pageRefs = 2000 // chunk lines per page item, well under the 400 KB item limit
+// maxMap keeps an item, with its head fields, under the 400 KB item limit.
+const maxMap = 390 << 10
 
 type store struct {
 	cfg      backend.Config
@@ -290,6 +293,8 @@ func (s *store) Open(ctx context.Context) error {
 		return fmt.Errorf("backend %q: table %s %w", s.cfg.Name, s.shared.Meta, backend.ErrForeignObject)
 	} else if v := num(out.Item, "version"); v > version.Schema {
 		return fmt.Errorf("backend %q: table %s %w (%d; this build writes %d)", s.cfg.Name, s.shared.Meta, backend.ErrNewerSchema, v, version.Schema)
+	} else if v < version.Schema {
+		return fmt.Errorf("backend %q: table %s %w (%d; this build writes %d): export with the earlier release and import here, or use another prefix", s.cfg.Name, s.shared.Meta, backend.ErrOlderSchema, v, version.Schema)
 	}
 	if !s.cfg.PerNamespace {
 		_, err := s.tables(ctx, "")
@@ -344,13 +349,19 @@ func (s *store) Ensure(ctx context.Context, ns string) error {
 
 func cpk(ns, id string) string { return "C#" + ns + "#" + id }
 func npk(ns string) string     { return "N#" + ns }
-func pageSK(ver int64, page int) string {
-	return fmt.Sprintf("P#%020d#%06d", ver, page)
+
+// bin reads a binary attribute (base64 in the JSON API).
+func bin(m map[string]av, k string) []byte {
+	if v, ok := m[k]["B"].(string); ok {
+		b, _ := base64.StdEncoding.DecodeString(v)
+		return b
+	}
+	return nil
 }
 
-func headItem(m *model.Manifest, pk, sk string, created int64, pages int) av {
+func headItem(m *model.Manifest, pk, sk string, created int64) av {
 	it := av{"pk": S(pk), "sk": S(sk), "ns": S(m.Namespace), "id": S(m.ID), "ver": N(m.Version), "root": S(m.Root), "bytes": N(m.Bytes),
-		"count": N(int64(len(m.Refs))), "strategy": S(m.Strategy), "node": S(m.Node), "created_ms": N(created), "updated_ms": N(m.UpdatedMs), "pages": N(int64(pages))}
+		"count": N(int64(len(m.Refs))), "strategy": S(m.Strategy), "node": S(m.Node), "created_ms": N(created), "updated_ms": N(m.UpdatedMs)}
 	if m.ContentType != "" {
 		it["ctype"] = S(m.ContentType)
 	}
@@ -371,70 +382,14 @@ func headOf(it map[string]av) model.Head {
 	return h
 }
 
-func pack(refs []model.ChunkRef) string {
-	var b strings.Builder
-	for _, r := range refs {
-		b.WriteString(r.Address + " " + strconv.FormatInt(r.Offset, 10) + " " + strconv.FormatInt(r.Size, 10) + "\n")
-	}
-	return b.String()
-}
-
-func unpack(s string, out []model.ChunkRef) ([]model.ChunkRef, error) {
-	for _, line := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
-		if line == "" {
-			continue
-		}
-		f := strings.Fields(line)
-		if len(f) != 3 {
-			return nil, fmt.Errorf("malformed chunk list line %q", line)
-		}
-		off, e1 := strconv.ParseInt(f[1], 10, 64)
-		n, e2 := strconv.ParseInt(f[2], 10, 64)
-		if e1 != nil || e2 != nil {
-			return nil, fmt.Errorf("malformed chunk list line %q", line)
-		}
-		out = append(out, model.ChunkRef{Address: f[0], Offset: off, Size: n})
-	}
-	return out, nil
-}
-
-// batchWrite applies put or delete requests 25 at a time, resending what
-// the service leaves unprocessed.
-func (s *store) batchWrite(ctx context.Context, table string, reqs []av) error {
-	for i := 0; i < len(reqs); i += 25 {
-		pending := reqs[i:min(i+25, len(reqs))]
-		for attempt := 0; len(pending) > 0; attempt++ {
-			if attempt > 8 {
-				return fmt.Errorf("backend %q: %d writes stayed unprocessed", s.cfg.Name, len(pending))
-			}
-			var out struct {
-				Unprocessed map[string][]av `json:"UnprocessedItems"`
-			}
-			if err := s.call(ctx, "BatchWriteItem", av{"RequestItems": av{table: pending}}, &out); err != nil {
-				return err
-			}
-			pending = out.Unprocessed[table]
-			if len(pending) > 0 {
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(time.Duration(25<<attempt) * time.Millisecond):
-				}
-			}
-		}
-	}
-	return nil
-}
-
-func (s *store) deletePages(ctx context.Context, table, pk string, ver int64, pages int) error {
-	var reqs []av
-	for p := 0; p < pages; p++ {
-		reqs = append(reqs, av{"DeleteRequest": av{"Key": av{"pk": S(pk), "sk": S(pageSK(ver, p))}}})
-	}
-	return s.batchWrite(ctx, table, reqs)
-}
-
 func (s *store) Put(ctx context.Context, m *model.Manifest) error {
+	cmap, err := chunkmap.Binary(m.Refs)
+	if err != nil {
+		return err
+	}
+	if len(cmap) > maxMap {
+		return fmt.Errorf("backend %q: %d chunks do not fit in one DynamoDB item; raise the chunk target size or lower limits.max_chunks", s.cfg.Name, len(m.Refs))
+	}
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()
 	table, err := s.tables(ctx, m.Namespace)
@@ -445,7 +400,8 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 	var cur struct {
 		Item map[string]av `json:"Item"`
 	}
-	if err := s.call(ctx, "GetItem", av{"TableName": table, "Key": av{"pk": S(pk), "sk": S("#head")}, "ConsistentRead": true}, &cur); err != nil {
+	if err := s.call(ctx, "GetItem", av{"TableName": table, "Key": av{"pk": S(pk), "sk": S("#head")}, "ConsistentRead": true,
+		"ProjectionExpression": "ver, created_ms"}, &cur); err != nil {
 		return err
 	}
 	created := m.CreatedMs
@@ -455,35 +411,20 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 		}
 		created = num(cur.Item, "created_ms")
 	}
-	pages := (len(m.Refs) + pageRefs - 1) / pageRefs
-	var reqs []av
-	for p := 0; p < pages; p++ {
-		part := m.Refs[p*pageRefs : min((p+1)*pageRefs, len(m.Refs))]
-		reqs = append(reqs, av{"PutRequest": av{"Item": av{"pk": S(pk), "sk": S(pageSK(m.Version, p)), "c": S(pack(part)), "node": S(m.Node)}}})
-	}
-	if err := s.batchWrite(ctx, table, reqs); err != nil {
-		return err
-	}
-	cond := av{"ConditionExpression": "attribute_not_exists(pk) OR ver < :v", "ExpressionAttributeValues": av{":v": N(m.Version)}}
 	put := func(item av) error {
-		in := av{"TableName": table, "Item": item}
-		for k, v := range cond {
-			in[k] = v
-		}
-		return s.call(ctx, "PutItem", in, nil)
+		return s.call(ctx, "PutItem", av{"TableName": table, "Item": item,
+			"ConditionExpression": "attribute_not_exists(pk) OR ver < :v", "ExpressionAttributeValues": av{":v": N(m.Version)}}, nil)
 	}
-	if err := put(headItem(m, pk, "#head", created, pages)); err != nil {
-		s.deletePages(ctx, table, pk, m.Version, pages)
+	head := headItem(m, pk, "#head", created)
+	head["map"] = av{"B": cmap} // []byte is sent as base64, as the API expects
+	if err := put(head); err != nil {
 		if isType(err, "ConditionalCheckFailedException") {
 			return model.ErrStale
 		}
 		return err
 	}
-	if err := put(headItem(m, npk(m.Namespace), m.ID, created, pages)); err != nil && !isType(err, "ConditionalCheckFailedException") {
+	if err := put(headItem(m, npk(m.Namespace), m.ID, created)); err != nil && !isType(err, "ConditionalCheckFailedException") {
 		return err
-	}
-	if cur.Item != nil {
-		s.deletePages(ctx, table, pk, num(cur.Item, "ver"), int(num(cur.Item, "pages")))
 	}
 	return nil
 }
@@ -495,47 +436,21 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	if err != nil {
 		return nil, err
 	}
-	pk := cpk(ns, id)
-	for attempt := 0; attempt < 3; attempt++ {
-		var cur struct {
-			Item map[string]av `json:"Item"`
-		}
-		if err := s.call(ctx, "GetItem", av{"TableName": table, "Key": av{"pk": S(pk), "sk": S("#head")}, "ConsistentRead": true}, &cur); err != nil {
-			return nil, err
-		}
-		if cur.Item == nil {
-			return nil, model.ErrNotFound
-		}
-		m := &model.Manifest{Head: headOf(cur.Item)}
-		var start av
-		for {
-			in := av{"TableName": table, "ConsistentRead": true, "KeyConditionExpression": "pk = :p AND begins_with(sk, :s)",
-				"ExpressionAttributeValues": av{":p": S(pk), ":s": S(fmt.Sprintf("P#%020d#", m.Version))}}
-			if start != nil {
-				in["ExclusiveStartKey"] = start
-			}
-			var out struct {
-				Items []map[string]av `json:"Items"`
-				Last  av              `json:"LastEvaluatedKey"`
-			}
-			if err := s.call(ctx, "Query", in, &out); err != nil {
-				return nil, err
-			}
-			for _, it := range out.Items {
-				if m.Refs, err = unpack(str(it, "c"), m.Refs); err != nil {
-					return nil, err
-				}
-			}
-			if out.Last == nil {
-				break
-			}
-			start = out.Last
-		}
-		if len(m.Refs) == m.Chunks {
-			return m, nil
-		}
+	var cur struct {
+		Item map[string]av `json:"Item"`
 	}
-	return nil, fmt.Errorf("backend %q: context %s/%s kept changing while it was read", s.cfg.Name, ns, id)
+	if err := s.call(ctx, "GetItem", av{"TableName": table, "Key": av{"pk": S(cpk(ns, id)), "sk": S("#head")}, "ConsistentRead": true}, &cur); err != nil {
+		return nil, err
+	}
+	if cur.Item == nil {
+		return nil, model.ErrNotFound
+	}
+	h := headOf(cur.Item)
+	refs, err := chunkmap.FromBinary(bin(cur.Item, "map"), h.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
+	}
+	return &model.Manifest{Head: h, Refs: refs}, nil
 }
 
 func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
@@ -545,23 +460,16 @@ func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	pk := cpk(ns, id)
-	var cur struct {
-		Item map[string]av `json:"Item"`
+	var old struct {
+		Attributes map[string]av `json:"Attributes"`
 	}
-	if err := s.call(ctx, "GetItem", av{"TableName": table, "Key": av{"pk": S(pk), "sk": S("#head")}, "ConsistentRead": true}, &cur); err != nil {
-		return false, err
-	}
-	if cur.Item == nil {
-		return false, nil
-	}
-	if err := s.call(ctx, "DeleteItem", av{"TableName": table, "Key": av{"pk": S(pk), "sk": S("#head")}}, nil); err != nil {
+	if err := s.call(ctx, "DeleteItem", av{"TableName": table, "Key": av{"pk": S(cpk(ns, id)), "sk": S("#head")}, "ReturnValues": "ALL_OLD"}, &old); err != nil {
 		return false, err
 	}
 	if err := s.call(ctx, "DeleteItem", av{"TableName": table, "Key": av{"pk": S(npk(ns)), "sk": S(id)}}, nil); err != nil {
-		return true, err
+		return old.Attributes != nil, err
 	}
-	return true, s.deletePages(ctx, table, pk, num(cur.Item, "ver"), int(num(cur.Item, "pages")))
+	return old.Attributes != nil, nil
 }
 
 func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.Head, error) {
@@ -649,7 +557,8 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 	for _, t := range tables {
 		var start av
 		for {
-			in := av{"TableName": t, "FilterExpression": "begins_with(sk, :p)", "ExpressionAttributeValues": av{":p": S("P#")}, "ProjectionExpression": "c"}
+			in := av{"TableName": t, "FilterExpression": "sk = :h", "ExpressionAttributeValues": av{":h": S("#head")}, "ProjectionExpression": "#b, #m",
+				"ExpressionAttributeNames": av{"#b": "bytes", "#m": "map"}}
 			if start != nil {
 				in["ExclusiveStartKey"] = start
 			}
@@ -661,7 +570,7 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 				return err
 			}
 			for _, it := range out.Items {
-				refs, err := unpack(str(it, "c"), nil)
+				refs, err := chunkmap.FromBinary(bin(it, "map"), num(it, "bytes"))
 				if err != nil {
 					return err
 				}

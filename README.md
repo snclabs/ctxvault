@@ -6,8 +6,9 @@
 
 CtxVault splits a context (a prompt, a document, a conversation log, any
 bytes) into chunks, keeps every chunk on the local disk under its content
-address, and writes only the **addresses** (plus offsets, sizes and a
-version) to your database: Oracle, PostgreSQL, MySQL, MariaDB, SQL Server,
+address, and writes only the **addresses** to your database — combined into
+**one record per context** (the head and the whole ordered address list as
+one value): Oracle, PostgreSQL, MySQL, MariaDB, SQL Server,
 SQLite, Redis, MongoDB, Cassandra, DynamoDB, Elasticsearch and more. Tables,
 collections, indexes and keys are named for each database and created when
 they are missing. Clients talk to it over HTTP or HTTPS.
@@ -56,7 +57,7 @@ It is a storage layer: it does not embed, rank or search text by meaning.
 | `elasticsearch` | OpenSearch | built-in HTTP client | NOT RUN |
 
 "PASS" means the full backend contract test (`internal/app/contract_test.go`:
-auto-create, round trip of 1,201 chunk rows, newer/older versions, listing,
+auto-create, round trip of a 1,201-chunk context, newer/older versions, listing,
 references, deletion, node registry, both table layouts) and the
 16-writer concurrency test ran against a real server of that kind. "NOT RUN"
 kinds compile and implement the same contract but have not been run against a
@@ -88,7 +89,7 @@ tables and prints their names. Ready-made configurations for every kind are in
 
 | | |
 |---|---|
-| Docker | `docker build -t ctxvault:0.1.0 .` — runs as non-root, chunks on the `/var/lib/ctxvault` volume |
+| Docker | `docker build -t ctxvault:0.2.0 .` — runs as non-root, chunks on the `/var/lib/ctxvault` volume |
 | Compose | [deploy/compose](deploy/compose): CtxVault plus an optional database per profile (`--profile postgres`, `mysql`, `oracle`, `mongodb`, …) |
 | Helm | [deploy/helm/ctxvault](deploy/helm/ctxvault): StatefulSet with a volume per replica, stable node ids, HTTPS from a TLS Secret |
 | systemd / launchd / Windows | [deploy/systemd](deploy/systemd), [deploy/launchd](deploy/launchd), [deploy/windows](deploy/windows) |

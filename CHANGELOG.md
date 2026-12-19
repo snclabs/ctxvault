@@ -4,6 +4,21 @@ All notable changes are listed here. Versions follow semantic versioning;
 the HTTP API, database schema, chunk format and configuration format carry
 their own version numbers (`GET /v1/version`).
 
+## 0.2.0 — 2026-12-19
+
+- **Each context is one record in the mapping database.** The head fields and
+  the whole ordered address list, combined into one value (the chunk map:
+  SHA-256 digests and sizes, `cvm1:` + base64url in text columns, binary
+  where the database has a binary type), are written and read as a single
+  row, document, hash, item or index document. SQL no longer keeps a table of
+  chunk rows; DynamoDB no longer splits the list over several items; Redis
+  keeps one hash per context.
+- A relative SQLite path is resolved against the configuration file's
+  directory, like every other path (0.1.0 used the working directory).
+- Database schema 2. A database written by 0.1.0 (schema 1) is refused with
+  a clear message: export it with 0.1.0 and import it with 0.2.0, or use
+  another prefix.
+
 ## 0.1.0 — 2026-12-19
 
 First release.

@@ -1,9 +1,16 @@
 # Mapping databases
 
-What CtxVault writes is the same everywhere: for each context a **head**
-(namespace, id, version, root address, size, chunk count, content type,
-strategy, node, labels, times) and the **ordered chunk list** (address,
-offset, size). Chunk bytes are never written to a database.
+What CtxVault writes is the same everywhere: **one record per context**,
+holding the head (namespace, id, version, root address, size, chunk count,
+content type, strategy, node, labels, times) and the **chunk map** — the
+whole ordered address list combined into one value. Chunk bytes are never
+written to a database.
+
+The chunk map holds, for each chunk in order, its SHA-256 digest and its size
+(offsets are the running sum). Text columns get `cvm1:` followed by the
+binary form in base64url; DynamoDB and Elasticsearch/OpenSearch store the
+binary form. 10,000 chunks take about 360 KB binary or 480 KB as text.
+`GET /v1/contexts/{ns}/{id}/manifest` shows it decoded.
 
 Every write carries a version (microseconds, increasing). A database keeps the
 newest version of a context: an older write that arrives late is not applied
@@ -21,15 +28,14 @@ Tables (default names with prefix `ctxvault`):
 
 | Table | Key | Columns |
 |---|---|---|
-| `ctxvault_contexts` | (ns, ctx_id) | ver, root_addr, total_bytes, chunk_count, content_type, strategy, node_id, labels, created_ms, updated_ms |
-| `ctxvault_chunks` | (ns, ctx_id, ver, seq) | addr, off_bytes, size_bytes; index `ctxvault_index` on addr |
+| `ctxvault_contexts` | (ns, ctx_id) | ver, root_addr, total_bytes, chunk_count, content_type, strategy, node_id, labels, created_ms, updated_ms, **chunk_map** |
 | `ctxvault_meta` | k | v (schema version, namespaces) |
 | `ctxvault_nodes` | node_id | url, updated_ms |
 
-A write inserts the new chunk rows (in batches: 500 rows, Oracle 100 with
-`INSERT ALL`, SQL Server 250 to stay under 2,100 parameters), moves the head
-forward only if the stored version is older, and deletes older chunk rows, in
-one transaction. Deadlocks, serialization failures and busy errors are retried.
+`chunk_map` is `TEXT` (PostgreSQL, SQLite), `LONGTEXT` (MySQL), `CLOB`
+(Oracle) or `VARCHAR(MAX)` (SQL Server). A write updates the row only if the
+stored version is older, or inserts it, in one transaction. Deadlocks,
+serialization failures and busy errors are retried.
 
 | Kind | DSN | Notes |
 |---|---|---|
@@ -43,8 +49,7 @@ one transaction. Deadlocks, serialization failures and busy errors are retried.
 
 | Key | Type | |
 |---|---|---|
-| `ctxvault_contexts:{ns}:<id>` | hash | head |
-| `ctxvault_chunks:{ns}:<id>` | string | one line per chunk: `address offset size` |
+| `ctxvault_contexts:{ns}:<id>` | hash | the whole record: head fields and `map` |
 | `ctxvault_index:{ns}` | sorted set | ids, for listing |
 | `ctxvault_meta`, `ctxvault_meta:namespaces` | hash, set | schema version, namespaces |
 | `ctxvault_nodes` | hash | node id → JSON |
@@ -58,24 +63,24 @@ server: the mapping must survive its restart.
 ## `mongodb`
 
 Collection `ctxvault_contexts`: one document per context, `_id` `"<ns>/<id>"`,
-chunk list as `[{a, o, n}]`, unique index on (ns, id) and an index on
-`chunks.a`. `ctxvault_meta`, `ctxvault_nodes`. Database: `schema:`, else the
-DSN's, else `ctxvault`. A document holds up to about 100,000 chunk entries
-(16 MB document limit).
+head fields and `map`, unique index on (ns, id). `ctxvault_meta`,
+`ctxvault_nodes`. Database: `schema:`, else the DSN's, else `ctxvault`.
 
 ## `cassandra` (ScyllaDB)
 
 Keyspace `schema:` (default `ctxvault`), created with
 `options.replication_factor` (SimpleStrategy) or `options.datacenters`
 (`dc1:3,dc2:3`, NetworkTopologyStrategy). Tables `ctxvault_contexts` (one row
-per context, chunk list as text), `ctxvault_index` (per namespace, for
-listing), `ctxvault_meta`, `ctxvault_nodes`. DSN
+per context with `map`), `ctxvault_index` (per namespace, head fields only,
+for listing), `ctxvault_meta`, `ctxvault_nodes`. DSN
 `cassandra://user:pass@h1,h2:9042/keyspace?consistency=local_quorum&local_dc=dc1`.
 
 ## `dynamodb`
 
 Tables `ctxvault_contexts` (`pk`, `sk`) and `ctxvault_meta` (`pk`), created
-with on-demand capacity. Chunk lists are stored in pages of 2,000 entries.
+with on-demand capacity. One item per context, with `map` as a binary
+attribute; an item holds up to about 10,000 chunks (400 KB item limit) — a
+larger context is refused with a message to raise the chunk size.
 DSN `dynamodb://aws?region=eu-west-1` (AWS) or
 `dynamodb://key:secret@localhost:8000?region=local&tls=false` (DynamoDB
 Local). Credentials: the DSN or `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
@@ -83,8 +88,8 @@ Local). Credentials: the DSN or `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
 
 ## `elasticsearch` (OpenSearch)
 
-Indexes `ctxvault_contexts` (strict mapping; the chunk list is kept in
-`_source`, not indexed) and `ctxvault_meta`. DSN `https://user:pass@host:9200`;
+Indexes `ctxvault_contexts` (strict mapping; one document per context, `map`
+as a `binary` field kept in `_source`, not indexed) and `ctxvault_meta`. DSN `https://user:pass@host:9200`;
 `options.api_key` for API keys; `options.refresh` (`wait_for` by default, so a
 context is listable as soon as it is stored; `false` for bulk loads).
 

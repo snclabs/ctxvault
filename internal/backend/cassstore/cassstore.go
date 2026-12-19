@@ -6,7 +6,8 @@
 // Tables (names from the configured template, in the keyspace named by
 // schema, the DSN path, or "ctxvault"):
 //
-//	<contexts>  PRIMARY KEY ((ns, id)): head fields and the chunk list as text
+//	<contexts>  PRIMARY KEY ((ns, id)): one row per context, head fields and
+//	            "map", the whole address list as one value (package chunkmap)
 //	<index>     PRIMARY KEY ((ns), id): head fields, for listing in id order
 //	<meta>      k -> v (schema_version, owner, ns:<name>)
 //	<nodes>     node_id -> url, updated_ms
@@ -29,6 +30,7 @@ import (
 	"github.com/gocql/gocql"
 
 	"github.com/snclabs/ctxvault/internal/backend"
+	"github.com/snclabs/ctxvault/internal/chunkmap"
 	"github.com/snclabs/ctxvault/internal/model"
 	"github.com/snclabs/ctxvault/internal/naming"
 	"github.com/snclabs/ctxvault/internal/version"
@@ -199,6 +201,8 @@ func (s *store) Open(ctx context.Context) error {
 	_ = sess.Query("SELECT v FROM " + s.t(s.shared.Meta) + " WHERE k = 'schema_version'").WithContext(ctx).Scan(&ver)
 	if n, _ := strconv.Atoi(ver); n > version.Schema {
 		return fmt.Errorf("backend %q: table %s %w (%d; this build writes %d)", s.cfg.Name, s.shared.Meta, backend.ErrNewerSchema, n, version.Schema)
+	} else if n < version.Schema {
+		return fmt.Errorf("backend %q: table %s %w (%d; this build writes %d): export with the earlier release and import here, or use another prefix", s.cfg.Name, s.shared.Meta, backend.ErrOlderSchema, n, version.Schema)
 	}
 	if !s.cfg.PerNamespace {
 		_, err := s.tables(ctx, "")
@@ -247,7 +251,7 @@ func (s *store) tables(ctx context.Context, ns string) (naming.Layout, error) {
 			return l, err
 		}
 	}
-	if err := s.table(ctx, l.Contexts, headDef+", chunks text, PRIMARY KEY ((ns, id))", headCols+", chunks"); err != nil {
+	if err := s.table(ctx, l.Contexts, headDef+", map text, PRIMARY KEY ((ns, id))", headCols+", map"); err != nil {
 		return l, err
 	}
 	if err := s.table(ctx, l.Index, headDef+", PRIMARY KEY ((ns), id)", headCols); err != nil {
@@ -274,38 +278,14 @@ func (s *store) Ensure(ctx context.Context, ns string) error {
 	return err
 }
 
-func pack(refs []model.ChunkRef) string {
-	var b strings.Builder
-	for _, r := range refs {
-		b.WriteString(r.Address + " " + strconv.FormatInt(r.Offset, 10) + " " + strconv.FormatInt(r.Size, 10) + "\n")
-	}
-	return b.String()
-}
-
-func unpack(s string) ([]model.ChunkRef, error) {
-	var out []model.ChunkRef
-	for _, line := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
-		if line == "" {
-			continue
-		}
-		f := strings.Fields(line)
-		if len(f) != 3 {
-			return nil, fmt.Errorf("malformed chunk list line %q", line)
-		}
-		off, e1 := strconv.ParseInt(f[1], 10, 64)
-		n, e2 := strconv.ParseInt(f[2], 10, 64)
-		if e1 != nil || e2 != nil {
-			return nil, fmt.Errorf("malformed chunk list line %q", line)
-		}
-		out = append(out, model.ChunkRef{Address: f[0], Offset: off, Size: n})
-	}
-	return out, nil
-}
-
 func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()
 	l, err := s.tables(ctx, m.Namespace)
+	if err != nil {
+		return err
+	}
+	cmap, err := chunkmap.Text(m.Refs)
 	if err != nil {
 		return err
 	}
@@ -316,7 +296,7 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 	}
 	b := s.sess.NewBatch(gocql.LoggedBatch).WithContext(ctx)
 	args := []any{m.Namespace, m.ID, m.Version, m.Root, m.Bytes, len(m.Refs), m.ContentType, m.Strategy, m.Node, m.Labels, created, m.UpdatedMs}
-	b.Query("INSERT INTO "+s.t(l.Contexts)+" ("+headCols+", chunks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) USING TIMESTAMP ?", append(append([]any{}, args...), pack(m.Refs), m.Version)...)
+	b.Query("INSERT INTO "+s.t(l.Contexts)+" ("+headCols+", map) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) USING TIMESTAMP ?", append(append([]any{}, args...), cmap, m.Version)...)
 	b.Query("INSERT INTO "+s.t(l.Index)+" ("+headCols+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) USING TIMESTAMP ?", append(args, m.Version)...)
 	return s.sess.ExecuteBatch(b)
 }
@@ -336,7 +316,7 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	}
 	var h model.Head
 	var chunks string
-	err = s.sess.Query("SELECT "+headCols+", chunks FROM "+s.t(l.Contexts)+" WHERE ns = ? AND id = ?", ns, id).WithContext(ctx).
+	err = s.sess.Query("SELECT "+headCols+", map FROM "+s.t(l.Contexts)+" WHERE ns = ? AND id = ?", ns, id).WithContext(ctx).
 		Scan(&h.Namespace, &h.ID, &h.Version, &h.Root, &h.Bytes, &h.Chunks, &h.ContentType, &h.Strategy, &h.Node, &h.Labels, &h.CreatedMs, &h.UpdatedMs, &chunks)
 	if errors.Is(err, gocql.ErrNotFound) {
 		return nil, model.ErrNotFound
@@ -344,9 +324,9 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	if err != nil {
 		return nil, err
 	}
-	refs, err := unpack(chunks)
+	refs, err := chunkmap.FromText(chunks, h.Bytes)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
 	}
 	return &model.Manifest{Head: h, Refs: refs}, nil
 }
@@ -429,10 +409,11 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 		}
 	}
 	for _, t := range tables {
-		it := s.sess.Query("SELECT chunks FROM " + s.t(t)).WithContext(ctx).PageSize(500).Iter()
+		it := s.sess.Query("SELECT bytes, map FROM " + s.t(t)).WithContext(ctx).PageSize(500).Iter()
 		var chunks string
-		for it.Scan(&chunks) {
-			refs, err := unpack(chunks)
+		var total int64
+		for it.Scan(&total, &chunks) {
+			refs, err := chunkmap.FromText(chunks, total)
 			if err != nil {
 				it.Close()
 				return err

@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -85,6 +86,7 @@ func OpenBackends(ctx context.Context, c *config.Config, log *slog.Logger, wait 
 	for _, bc := range c.Mapping.Backends {
 		cfg := BackendConfig(bc)
 		cfg.TLS.CAFile, cfg.TLS.CertFile, cfg.TLS.KeyFile = c.Path(cfg.TLS.CAFile), c.Path(cfg.TLS.CertFile), c.Path(cfg.TLS.KeyFile)
+		cfg.DSN = sqlitePath(c, cfg.Kind, cfg.DSN)
 		b, err := backend.New(cfg)
 		if err != nil {
 			closeAll()
@@ -97,7 +99,7 @@ func OpenBackends(ctx context.Context, c *config.Config, log *slog.Logger, wait 
 				break
 			}
 			// Objects that are not ours or a newer schema will not fix themselves.
-			if errors.Is(err, backend.ErrForeignObject) || errors.Is(err, backend.ErrNewerSchema) || time.Now().After(deadline) || ctx.Err() != nil {
+			if errors.Is(err, backend.ErrForeignObject) || errors.Is(err, backend.ErrNewerSchema) || errors.Is(err, backend.ErrOlderSchema) || time.Now().After(deadline) || ctx.Err() != nil {
 				b.Close()
 				closeAll()
 				return nil, err
@@ -113,6 +115,25 @@ func OpenBackends(ctx context.Context, c *config.Config, log *slog.Logger, wait 
 		out = append(out, vault.Named{Name: bc.Name, Kind: canon, Backend: b})
 	}
 	return out, nil
+}
+
+// sqlitePath resolves a relative SQLite file against the configuration
+// file's directory, like every other path in the configuration, so the
+// mapping does not depend on the directory the server was started from.
+func sqlitePath(c *config.Config, kind, dsn string) string {
+	if canon, _ := backend.Canonical(kind); canon != "sqlite" {
+		return dsn
+	}
+	rest := strings.TrimPrefix(strings.TrimPrefix(dsn, "sqlite://"), "file:")
+	path, query, _ := strings.Cut(rest, "?")
+	if path == "" || path == ":memory:" || filepath.IsAbs(path) {
+		return dsn
+	}
+	out := c.Path(path)
+	if query != "" {
+		out += "?" + query
+	}
+	return out
 }
 
 // certReloader serves the certificate files and picks up replaced files

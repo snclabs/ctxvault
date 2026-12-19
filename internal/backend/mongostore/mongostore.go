@@ -6,8 +6,8 @@
 // Collections (names from the configured template, in the database named by
 // schema, or the database of the connection string, or "ctxvault"):
 //
-//	<contexts>  one document per context: head fields and the chunk list
-//	            [{a: address, o: offset, n: size}], _id "<ns>/<id>"
+//	<contexts>  one document per context, _id "<ns>/<id>": head fields and
+//	            "map", the whole address list as one value (package chunkmap)
 //	<meta>      {_id: "schema", version}, {_id: "ns:<name>"}
 //	<nodes>     {_id: node id, url, updated_ms}
 //
@@ -29,6 +29,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/x/mongo/driver/connstring"
 
 	"github.com/snclabs/ctxvault/internal/backend"
+	"github.com/snclabs/ctxvault/internal/chunkmap"
 	"github.com/snclabs/ctxvault/internal/model"
 	"github.com/snclabs/ctxvault/internal/naming"
 	"github.com/snclabs/ctxvault/internal/version"
@@ -51,12 +52,6 @@ type store struct {
 	ready  map[string]naming.Layout
 }
 
-type chunkDoc struct {
-	A string `bson:"a"`
-	O int64  `bson:"o"`
-	N int64  `bson:"n"`
-}
-
 type ctxDoc struct {
 	ID       string            `bson:"_id"`
 	NS       string            `bson:"ns"`
@@ -71,7 +66,7 @@ type ctxDoc struct {
 	Labels   map[string]string `bson:"labels,omitempty"`
 	Created  int64             `bson:"created_ms"`
 	Updated  int64             `bson:"updated_ms"`
-	Chunks   []chunkDoc        `bson:"chunks"`
+	Map      string            `bson:"map"`
 }
 
 func newStore(c backend.Config) (backend.Backend, error) {
@@ -189,6 +184,8 @@ func (s *store) Open(ctx context.Context) error {
 		return fmt.Errorf("backend %q: collection %s %w; set another prefix or template", s.cfg.Name, s.shared.Meta, backend.ErrForeignObject)
 	case doc.Version > version.Schema:
 		return fmt.Errorf("backend %q: collection %s %w (%d; this build writes %d)", s.cfg.Name, s.shared.Meta, backend.ErrNewerSchema, doc.Version, version.Schema)
+	case doc.Version < version.Schema:
+		return fmt.Errorf("backend %q: collection %s %w (%d; this build writes %d): export with the earlier release and import here, or use another prefix", s.cfg.Name, s.shared.Meta, backend.ErrOlderSchema, doc.Version, version.Schema)
 	}
 	if !s.cfg.PerNamespace {
 		_, err := s.contexts(ctx, "")
@@ -224,7 +221,6 @@ func (s *store) contexts(ctx context.Context, ns string) (*mongo.Collection, err
 	if s.cfg.AutoCreate {
 		_, err := coll.Indexes().CreateMany(ctx, []mongo.IndexModel{
 			{Keys: bson.D{{Key: "ns", Value: 1}, {Key: "id", Value: 1}}, Options: options.Index().SetName(l.Index).SetUnique(true)},
-			{Keys: bson.D{{Key: "chunks.a", Value: 1}}, Options: options.Index().SetName(l.Index + "_addr")},
 		})
 		if err != nil {
 			return nil, fmt.Errorf("backend %q: creating indexes on %s: %w", s.cfg.Name, l.Contexts, err)
@@ -256,7 +252,7 @@ func (s *store) Ensure(ctx context.Context, ns string) error {
 
 func docID(ns, id string) string { return ns + "/" + id }
 
-func (s *store) Put(ctx context.Context, m *model.Manifest) error {
+func (s *store) Put(ctx context.Context, m *model.Manifest) (err error) {
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()
 	coll, err := s.contexts(ctx, m.Namespace)
@@ -265,9 +261,8 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 	}
 	d := ctxDoc{ID: docID(m.Namespace, m.ID), NS: m.Namespace, CtxID: m.ID, Ver: m.Version, Root: m.Root, Bytes: m.Bytes, Count: len(m.Refs),
 		CType: m.ContentType, Strategy: m.Strategy, Node: m.Node, Labels: m.Labels, Created: m.CreatedMs, Updated: m.UpdatedMs}
-	d.Chunks = make([]chunkDoc, len(m.Refs))
-	for i, r := range m.Refs {
-		d.Chunks[i] = chunkDoc{A: r.Address, O: r.Offset, N: r.Size}
+	if d.Map, err = chunkmap.Text(m.Refs); err != nil {
+		return err
 	}
 	// Keep the creation time of an existing document.
 	var prev struct {
@@ -305,11 +300,11 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	if err != nil {
 		return nil, err
 	}
-	m := &model.Manifest{Head: toHead(&d), Refs: make([]model.ChunkRef, len(d.Chunks))}
-	for i, c := range d.Chunks {
-		m.Refs[i] = model.ChunkRef{Address: c.A, Offset: c.O, Size: c.N}
+	refs, err := chunkmap.FromText(d.Map, d.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
 	}
-	return m, nil
+	return &model.Manifest{Head: toHead(&d), Refs: refs}, nil
 }
 
 func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
@@ -334,7 +329,7 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 		return nil, err
 	}
 	cur, err := coll.Find(ctx, bson.D{{Key: "ns", Value: ns}, {Key: "id", Value: bson.D{{Key: "$gt", Value: after}}}},
-		options.Find().SetSort(bson.D{{Key: "id", Value: 1}}).SetLimit(int64(limit)).SetProjection(bson.D{{Key: "chunks", Value: 0}}))
+		options.Find().SetSort(bson.D{{Key: "id", Value: 1}}).SetLimit(int64(limit)).SetProjection(bson.D{{Key: "map", Value: 0}}))
 	if err != nil {
 		return nil, err
 	}
@@ -395,22 +390,26 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 		colls = []string{s.shared.Contexts}
 	}
 	for _, name := range colls {
-		cur, err := s.db.Collection(name).Find(ctx, bson.D{}, options.Find().SetProjection(bson.D{{Key: "chunks.a", Value: 1}}))
+		cur, err := s.db.Collection(name).Find(ctx, bson.D{}, options.Find().SetProjection(bson.D{{Key: "bytes", Value: 1}, {Key: "map", Value: 1}}))
 		if err != nil {
 			return err
 		}
 		for cur.Next(ctx) {
 			var d struct {
-				Chunks []struct {
-					A string `bson:"a"`
-				} `bson:"chunks"`
+				Bytes int64  `bson:"bytes"`
+				Map   string `bson:"map"`
 			}
 			if err := cur.Decode(&d); err != nil {
 				cur.Close(ctx)
 				return err
 			}
-			for _, c := range d.Chunks {
-				if err := fn(c.A); err != nil {
+			refs, err := chunkmap.FromText(d.Map, d.Bytes)
+			if err != nil {
+				cur.Close(ctx)
+				return err
+			}
+			for _, c := range refs {
+				if err := fn(c.Address); err != nil {
 					cur.Close(ctx)
 					return err
 				}

@@ -1,4 +1,4 @@
-# Verification record — 0.1.0
+# Verification record — 0.2.0
 
 Run on Linux x86-64 (Ubuntu 26.04, Go 1.27.5) on 2026-12-19. "PASS" means
 the check ran and passed; "NOT RUN" means it did not run here and nothing is
@@ -8,6 +8,7 @@ claimed about it.
 |---|---|---|
 | `gofmt -l .` empty, `go vet ./...` | PASS | — |
 | Unit tests: chunker (lossless, bounds, UTF-8, paragraph preference, shift resistance), chunk store (dedup, reopen, corruption, quota), naming, configuration | PASS | test-databases.log |
+| One record per context: one row for contexts of 1, 1,201 and 10,000 chunks, no chunk-row table, 10,000-chunk map under 500 KB; chunk map encoding round trip and rejection of damaged maps; schema-1 database refused | PASS | test-databases.log |
 | Backend contract, shared and per-namespace layouts: SQLite | PASS | test-databases.log |
 | Backend contract: PostgreSQL 18.7 | PASS | test-databases.log |
 | Backend contract: MariaDB 11.8.6 (MySQL protocol) | PASS | test-databases.log |
@@ -18,7 +19,8 @@ claimed about it.
 | Network allow list: IPs, CIDR, IPv6, host names (re-resolved, kept on DNS failure), trusted proxies, forged X-Forwarded-For ignored, refusal at the connection | PASS | test-databases.log |
 | Moving storage: bundle export, import into a node with another mapping database (PostgreSQL 18 in the database run, SQLite otherwise), same addresses and bytes, tampered bundle refused, re-import adds no chunk, offline export, data directory copied to a new location keeps the node id | PASS | test-databases.log |
 | Every test under the race detector, with the real databases | PASS | race.log |
-| Real binary: init, serve, CLI put/get/ls/rm/gc, process restart keeps node id, 48 chunk files, addresses and bytes; CLI export through the API and offline import into a second installation | PASS | smoke-linux.log |
+| Real binary: init, serve, CLI put/get/ls/rm/gc, process restart keeps node id, 48 chunk files, addresses and bytes; CLI export through the API and offline import into a second installation with its own data directory and mapping database | PASS | smoke-linux.log |
+| Relative SQLite paths resolve against the configuration's directory (0.1.0 resolved them against the working directory, so the 0.1.0 smoke run's two installations shared one mapping file) | PASS | test-databases.log |
 | Cross-builds: linux, darwin, windows × amd64, arm64 (no C compiler) | PASS | cross-build.log |
 | Build without drivers (tags), refusal of a left-out kind | PASS | — |
 | Driver version change (`scripts/drivers.sh set`), `driver_version` refusal | PASS | — |

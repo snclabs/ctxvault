@@ -7,8 +7,8 @@
 // Keys (names from the configured template; {ns} is a hash tag, so every key
 // of one namespace lives in one cluster slot and a write can be atomic):
 //
-//	<contexts>:{ns}:<id>  hash    head fields
-//	<chunks>:{ns}:<id>    string  one line per chunk: "address offset size"
+//	<contexts>:{ns}:<id>  hash    one record per context: head fields and
+//	                              "map", the whole address list as one value
 //	<index>:{ns}          zset    context ids of the namespace, for listing
 //	<meta>                hash    schema_version
 //	<meta>:namespaces     set     namespaces in use
@@ -31,6 +31,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/snclabs/ctxvault/internal/backend"
+	"github.com/snclabs/ctxvault/internal/chunkmap"
 	"github.com/snclabs/ctxvault/internal/model"
 	"github.com/snclabs/ctxvault/internal/naming"
 	"github.com/snclabs/ctxvault/internal/version"
@@ -62,16 +63,15 @@ local created = redis.call('HGET', KEYS[1], 'created')
 if not created then created = ARGV[9] end
 redis.call('DEL', KEYS[1])
 redis.call('HSET', KEYS[1], 'ver', ARGV[1], 'root', ARGV[2], 'bytes', ARGV[3], 'count', ARGV[4],
-  'ctype', ARGV[5], 'strategy', ARGV[6], 'node', ARGV[7], 'labels', ARGV[8], 'created', created, 'updated', ARGV[10])
-redis.call('SET', KEYS[2], ARGV[11])
-redis.call('ZADD', KEYS[3], 0, ARGV[12])
+  'ctype', ARGV[5], 'strategy', ARGV[6], 'node', ARGV[7], 'labels', ARGV[8], 'created', created, 'updated', ARGV[10],
+  'map', ARGV[11])
+redis.call('ZADD', KEYS[2], 0, ARGV[12])
 return 1
 `)
 
 var delScript = redis.NewScript(`
 local n = redis.call('DEL', KEYS[1])
-redis.call('DEL', KEYS[2])
-redis.call('ZREM', KEYS[3], ARGV[1])
+redis.call('ZREM', KEYS[2], ARGV[1])
 return n
 `)
 
@@ -185,12 +185,12 @@ func (s *store) layout(ns string) (naming.Layout, error) {
 
 func tag(ns string) string { return ":{" + ns + "}" }
 
-func (s *store) keys(ns, id string) (head, chunks, ids string, err error) {
+func (s *store) keys(ns, id string) (head, ids string, err error) {
 	l, err := s.layout(ns)
 	if err != nil {
 		return
 	}
-	return l.Contexts + tag(ns) + ":" + id, l.Chunks + tag(ns) + ":" + id, l.Index + tag(ns), nil
+	return l.Contexts + tag(ns) + ":" + id, l.Index + tag(ns), nil
 }
 
 func (s *store) Layout() map[string]string {
@@ -199,8 +199,8 @@ func (s *store) Layout() map[string]string {
 		l, _ = naming.For("redis", s.cfg.Template, s.cfg.Prefix, "<namespace>", true)
 	}
 	return map[string]string{
-		"contexts": l.Contexts + ":{<namespace>}:<id>", "chunks": l.Chunks + ":{<namespace>}:<id>",
-		"index": l.Index + ":{<namespace>}", "meta": s.shared.Meta, "nodes": s.shared.Nodes,
+		"contexts": l.Contexts + ":{<namespace>}:<id>", "index": l.Index + ":{<namespace>}",
+		"meta": s.shared.Meta, "nodes": s.shared.Nodes,
 	}
 }
 
@@ -244,6 +244,8 @@ func (s *store) Open(ctx context.Context) error {
 	}
 	if n, _ := strconv.Atoi(v); n > version.Schema {
 		return fmt.Errorf("backend %q: key %s %w (%d; this build writes %d)", s.cfg.Name, meta, backend.ErrNewerSchema, n, version.Schema)
+	} else if n < version.Schema {
+		return fmt.Errorf("backend %q: key %s %w (%d; this build writes %d): export with the earlier release and import here, or use another prefix", s.cfg.Name, meta, backend.ErrOlderSchema, n, version.Schema)
 	}
 	return nil
 }
@@ -254,42 +256,12 @@ func (s *store) Ensure(ctx context.Context, ns string) error {
 	return s.c.SAdd(ctx, s.shared.Meta+":namespaces", ns).Err()
 }
 
-func pack(refs []model.ChunkRef) string {
-	var b strings.Builder
-	b.Grow(len(refs) * 80)
-	for _, r := range refs {
-		b.WriteString(r.Address)
-		b.WriteByte(' ')
-		b.WriteString(strconv.FormatInt(r.Offset, 10))
-		b.WriteByte(' ')
-		b.WriteString(strconv.FormatInt(r.Size, 10))
-		b.WriteByte('\n')
-	}
-	return b.String()
-}
-
-func unpack(s string) ([]model.ChunkRef, error) {
-	var out []model.ChunkRef
-	for _, line := range strings.Split(strings.TrimSuffix(s, "\n"), "\n") {
-		if line == "" {
-			continue
-		}
-		f := strings.Fields(line)
-		if len(f) != 3 {
-			return nil, fmt.Errorf("malformed chunk list line %q", line)
-		}
-		off, err1 := strconv.ParseInt(f[1], 10, 64)
-		size, err2 := strconv.ParseInt(f[2], 10, 64)
-		if err1 != nil || err2 != nil {
-			return nil, fmt.Errorf("malformed chunk list line %q", line)
-		}
-		out = append(out, model.ChunkRef{Address: f[0], Offset: off, Size: size})
-	}
-	return out, nil
-}
-
 func (s *store) Put(ctx context.Context, m *model.Manifest) error {
-	head, chunks, ids, err := s.keys(m.Namespace, m.ID)
+	head, ids, err := s.keys(m.Namespace, m.ID)
+	if err != nil {
+		return err
+	}
+	cmap, err := chunkmap.Text(m.Refs)
 	if err != nil {
 		return err
 	}
@@ -300,8 +272,8 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 		b, _ := json.Marshal(m.Labels)
 		labels = string(b)
 	}
-	n, err := putScript.Run(ctx, s.c, []string{head, chunks, ids},
-		m.Version, m.Root, m.Bytes, len(m.Refs), m.ContentType, m.Strategy, m.Node, labels, m.CreatedMs, m.UpdatedMs, pack(m.Refs), m.ID).Int()
+	n, err := putScript.Run(ctx, s.c, []string{head, ids},
+		m.Version, m.Root, m.Bytes, len(m.Refs), m.ContentType, m.Strategy, m.Node, labels, m.CreatedMs, m.UpdatedMs, cmap, m.ID).Int()
 	if err != nil {
 		return err
 	}
@@ -310,6 +282,8 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 	}
 	return nil
 }
+
+var headFields = []string{"ver", "root", "bytes", "count", "ctype", "strategy", "node", "labels", "created", "updated"}
 
 func headOf(ns, id string, f map[string]string) model.Head {
 	h := model.Head{Namespace: ns, ID: id, Root: f["root"], ContentType: f["ctype"], Strategy: f["strategy"], Node: f["node"]}
@@ -325,50 +299,40 @@ func headOf(ns, id string, f map[string]string) model.Head {
 }
 
 func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error) {
-	head, chunks, _, err := s.keys(ns, id)
+	head, _, err := s.keys(ns, id)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()
-	var hc *redis.MapStringStringCmd
-	var cc *redis.StringCmd
-	_, err = s.c.TxPipelined(ctx, func(p redis.Pipeliner) error {
-		hc = p.HGetAll(ctx, head)
-		cc = p.Get(ctx, chunks)
-		return nil
-	})
-	if err != nil && !errors.Is(err, redis.Nil) {
+	f, err := s.c.HGetAll(ctx, head).Result()
+	if err != nil {
 		return nil, err
 	}
-	f := hc.Val()
 	if len(f) == 0 {
 		return nil, model.ErrNotFound
 	}
-	refs, err := unpack(cc.Val())
+	h := headOf(ns, id, f)
+	refs, err := chunkmap.FromText(f["map"], h.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("backend %q: %s: %w", s.cfg.Name, chunks, err)
+		return nil, fmt.Errorf("backend %q: %s: %w", s.cfg.Name, head, err)
 	}
-	m := &model.Manifest{Head: headOf(ns, id, f), Refs: refs}
-	if len(refs) != m.Chunks {
-		return nil, fmt.Errorf("backend %q: %s holds %d chunks, the head says %d", s.cfg.Name, chunks, len(refs), m.Chunks)
-	}
-	return m, nil
+	return &model.Manifest{Head: h, Refs: refs}, nil
 }
 
 func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
-	head, chunks, ids, err := s.keys(ns, id)
+	head, ids, err := s.keys(ns, id)
 	if err != nil {
 		return false, err
 	}
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()
-	n, err := delScript.Run(ctx, s.c, []string{head, chunks, ids}, id).Int()
+	n, err := delScript.Run(ctx, s.c, []string{head, ids}, id).Int()
 	return n > 0, err
 }
 
 func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.Head, error) {
-	_, _, ids, err := s.keys(ns, "x")
+	_, ids, err := s.keys(ns, "x")
 	if err != nil {
 		return nil, err
 	}
@@ -382,11 +346,12 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 	if err != nil {
 		return nil, err
 	}
-	cmds := make([]*redis.MapStringStringCmd, len(members))
+	cmds := make([]*redis.SliceCmd, len(members))
 	_, err = s.c.Pipelined(ctx, func(p redis.Pipeliner) error {
 		for i, id := range members {
-			head, _, _, _ := s.keys(ns, id)
-			cmds[i] = p.HGetAll(ctx, head)
+			head, _, _ := s.keys(ns, id)
+			// The map can be large; listing needs only the head fields.
+			cmds[i] = p.HMGet(ctx, head, headFields...)
 		}
 		return nil
 	})
@@ -395,7 +360,14 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 	}
 	var out []model.Head
 	for i, c := range cmds {
-		if f := c.Val(); len(f) > 0 {
+		vals := c.Val()
+		f := map[string]string{}
+		for k, v := range vals {
+			if sv, ok := v.(string); ok {
+				f[headFields[k]] = sv
+			}
+		}
+		if f["ver"] != "" {
 			out = append(out, headOf(ns, members[i], f))
 		}
 	}
@@ -420,15 +392,17 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 		if err != nil {
 			return err
 		}
-		if err := s.scan(ctx, l.Chunks+tag(ns)+":*", func(key string) error {
-			v, err := s.c.Get(ctx, key).Result()
-			if errors.Is(err, redis.Nil) {
-				return nil
-			}
+		if err := s.scan(ctx, l.Contexts+tag(ns)+":*", func(key string) error {
+			v, err := s.c.HMGet(ctx, key, "bytes", "map").Result()
 			if err != nil {
 				return err
 			}
-			refs, err := unpack(v)
+			cm, _ := v[1].(string)
+			if cm == "" {
+				return nil // removed meanwhile
+			}
+			total, _ := strconv.ParseInt(fmt.Sprint(v[0]), 10, 64)
+			refs, err := chunkmap.FromText(cm, total)
 			if err != nil {
 				return err
 			}

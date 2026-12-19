@@ -5,8 +5,9 @@
 [English](README.md)
 
 CtxVault는 컨텍스트(프롬프트, 문서, 대화 기록, 그 밖의 모든 바이트)를 조각으로
-나누어 각 조각을 내용 주소로 로컬 디스크에 저장하고, DB에는 **주소**(와
-오프셋·크기·버전)만 기록합니다. Oracle, PostgreSQL, MySQL, MariaDB, SQL Server,
+나누어 각 조각을 내용 주소로 로컬 디스크에 저장하고, DB에는 **주소**만
+기록합니다. 주소 목록 전체는 하나로 조합되어 **컨텍스트당 레코드 하나**로
+저장됩니다. Oracle, PostgreSQL, MySQL, MariaDB, SQL Server,
 SQLite, Redis, MongoDB, Cassandra, DynamoDB, Elasticsearch 등을 지원합니다.
 테이블·컬렉션·인덱스·키 이름은 DB마다 규칙에 맞게 자동으로 정해지고, 없으면
 만들어집니다. 클라이언트는 HTTP 또는 HTTPS로 접속합니다.
@@ -54,7 +55,7 @@ SQLite, Redis, MongoDB, Cassandra, DynamoDB, Elasticsearch 등을 지원합니�
 | `elasticsearch` | OpenSearch | 내장 HTTP 클라이언트 | 미실행 |
 
 "PASS"는 백엔드 계약 테스트 전체(`internal/app/contract_test.go`: 자동 생성,
-1,201개 조각 행 왕복, 새 버전·이전 버전, 목록, 참조, 삭제, 노드 등록, 두 가지
+조각 1,201개짜리 컨텍스트 왕복, 새 버전·이전 버전, 목록, 참조, 삭제, 노드 등록, 두 가지
 테이블 배치)와 동시 작성자 16개 테스트를 해당 종류의 실제 서버로 돌렸다는
 뜻입니다. "미실행" 종류는 컴파일되고 같은 계약을 구현했지만 실제 서버로는 아직
 돌리지 않았습니다. `CTXVAULT_TEST_<KIND>_DSN=...`으로 같은 테스트를 직접 돌릴 수
@@ -85,7 +86,7 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/contexts/default
 
 | | |
 |---|---|
-| Docker | `docker build -t ctxvault:0.1.0 .` — root가 아닌 사용자로 실행, 조각은 `/var/lib/ctxvault` 볼륨에 |
+| Docker | `docker build -t ctxvault:0.2.0 .` — root가 아닌 사용자로 실행, 조각은 `/var/lib/ctxvault` 볼륨에 |
 | Compose | [deploy/compose](deploy/compose): CtxVault와 프로필별 DB(`--profile postgres`, `mysql`, `oracle`, `mongodb` 등) |
 | Helm | [deploy/helm/ctxvault](deploy/helm/ctxvault): 복제본마다 볼륨을 갖는 StatefulSet, 고정 노드 ID, TLS Secret으로 HTTPS |
 | systemd / launchd / Windows | [deploy/systemd](deploy/systemd), [deploy/launchd](deploy/launchd), [deploy/windows](deploy/windows) |

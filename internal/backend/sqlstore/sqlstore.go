@@ -6,14 +6,14 @@
 //
 // Tables (names from the configured template):
 //
-//	contexts  one row per context: head fields, primary key (ns, ctx_id)
-//	chunks    one row per chunk:   (ns, ctx_id, ver, seq) -> addr, offset, size
+//	contexts  one row per context, primary key (ns, ctx_id): the head fields
+//	          and chunk_map, the whole ordered address list as one value
+//	          (package chunkmap)
 //	meta      key/value rows: schema version, namespaces in use
 //	nodes     node id -> URL
 //
-// A write inserts the chunk rows of the new version, moves the head to that
-// version only if the stored one is older, and deletes the rows of older
-// versions, all in one transaction.
+// A write replaces the row only if the stored version is older, in one
+// transaction.
 package sqlstore
 
 import (
@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/snclabs/ctxvault/internal/backend"
+	"github.com/snclabs/ctxvault/internal/chunkmap"
 	"github.com/snclabs/ctxvault/internal/model"
 	"github.com/snclabs/ctxvault/internal/naming"
 	"github.com/snclabs/ctxvault/internal/version"
@@ -50,7 +51,9 @@ const (
 )
 
 var headCols = []string{"ns", "ctx_id", "ver", "root_addr", "total_bytes", "chunk_count", "content_type", "strategy", "node_id", "labels", "created_ms", "updated_ms"}
-var chunkCols = []string{"ns", "ctx_id", "ver", "seq", "addr", "off_bytes", "size_bytes"}
+
+// fullCols are the head columns and the chunk map.
+var fullCols = append(append([]string{}, headCols...), "chunk_map")
 
 type store struct {
 	cfg backend.Config
@@ -134,9 +137,9 @@ func (s *store) Layout() map[string]string {
 	m := map[string]string{"meta": l.Meta, "nodes": l.Nodes}
 	if s.cfg.PerNamespace {
 		t, _ := naming.For(s.d.kind, s.cfg.Template, s.cfg.Prefix, "<namespace>", true)
-		m["contexts"], m["chunks"] = t.Contexts, t.Chunks
+		m["contexts"] = t.Contexts
 	} else {
-		m["contexts"], m["chunks"] = l.Contexts, l.Chunks
+		m["contexts"] = l.Contexts
 	}
 	if s.cfg.Schema != "" {
 		m["schema"] = s.cfg.Schema
@@ -188,18 +191,11 @@ func (s *store) nodesDDL(t string) string {
 
 func (s *store) headDDL(t string) string {
 	q, v, b := s.d.quote, s.d.varchar, s.d.bigint
-	return fmt.Sprintf("CREATE TABLE %s (%s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s, %s %s NOT NULL, %s %s NOT NULL, %s %s, %s %s NOT NULL, %s %s NOT NULL, PRIMARY KEY (%s, %s))%s",
+	return fmt.Sprintf("CREATE TABLE %s (%s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s, %s %s NOT NULL, %s %s NOT NULL, %s %s, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, PRIMARY KEY (%s, %s))%s",
 		s.t(t),
 		q("ns"), v(wNS), q("ctx_id"), v(wID), q("ver"), b, q("root_addr"), v(wAddr), q("total_bytes"), b, q("chunk_count"), b,
 		q("content_type"), v(wCType), q("strategy"), v(wStrat), q("node_id"), v(wNode), q("labels"), v(wLabel),
-		q("created_ms"), b, q("updated_ms"), b, q("ns"), q("ctx_id"), s.d.tableSuffix)
-}
-
-func (s *store) chunkDDL(t string) string {
-	q, v, b := s.d.quote, s.d.varchar, s.d.bigint
-	return fmt.Sprintf("CREATE TABLE %s (%s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, PRIMARY KEY (%s, %s, %s, %s))%s",
-		s.t(t), q("ns"), v(wNS), q("ctx_id"), v(wID), q("ver"), b, q("seq"), b, q("addr"), v(wAddr), q("off_bytes"), b, q("size_bytes"), b,
-		q("ns"), q("ctx_id"), q("ver"), q("seq"), s.d.tableSuffix)
+		q("created_ms"), b, q("updated_ms"), b, q("chunk_map"), s.d.bigText, q("ns"), q("ctx_id"), s.d.tableSuffix)
 }
 
 // table makes sure a table exists with the expected columns: it uses an
@@ -232,26 +228,7 @@ func (s *store) table(ctx context.Context, name, ddl string, cols []string) erro
 }
 
 func (s *store) contextTables(ctx context.Context, l naming.Layout) error {
-	if err := s.table(ctx, l.Contexts, s.headDDL(l.Contexts), headCols); err != nil {
-		return err
-	}
-	if err := s.table(ctx, l.Chunks, s.chunkDDL(l.Chunks), chunkCols); err != nil {
-		return err
-	}
-	if s.cfg.AutoCreate {
-		// An index on addresses answers "which contexts use this chunk".
-		// The index lands in the table's schema; only Oracle takes a
-		// schema-qualified index name.
-		idx := s.d.quote(l.Index)
-		if s.cfg.Schema != "" && s.d.kind == "oracle" {
-			idx = s.d.quote(s.cfg.Schema) + "." + idx
-		}
-		stmt := "CREATE INDEX " + idx + " ON " + s.t(l.Chunks) + " (" + s.d.quote("addr") + ")"
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil && !s.d.exists(err) {
-			return fmt.Errorf("backend %q: creating index %s: %w", s.cfg.Name, l.Index, err)
-		}
-	}
-	return nil
+	return s.table(ctx, l.Contexts, s.headDDL(l.Contexts), fullCols)
 }
 
 func (s *store) checkSchemaVersion(ctx context.Context, meta string) error {
@@ -270,6 +247,9 @@ func (s *store) checkSchemaVersion(ctx context.Context, meta string) error {
 	n, _ := strconv.Atoi(v.String)
 	if n > version.Schema {
 		return fmt.Errorf("backend %q: table %s %w (%d; this build writes %d)", s.cfg.Name, meta, backend.ErrNewerSchema, n, version.Schema)
+	}
+	if n < version.Schema {
+		return fmt.Errorf("backend %q: table %s %w (%d; this build writes %d): export with the earlier release and import here, or use another prefix", s.cfg.Name, meta, backend.ErrOlderSchema, n, version.Schema)
 	}
 	return nil
 }
@@ -359,6 +339,10 @@ func (s *store) Put(ctx context.Context, m *model.Manifest) error {
 }
 
 func (s *store) put(ctx context.Context, l naming.Layout, m *model.Manifest) (err error) {
+	cmap, err := chunkmap.Text(m.Refs)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -371,23 +355,8 @@ func (s *store) put(ctx context.Context, l naming.Layout, m *model.Manifest) (er
 		}
 	}()
 	q := s.d.quote
-	// Chunk rows of this version. A retry may find some already written.
-	if _, err = tx.ExecContext(ctx, "DELETE FROM "+s.t(l.Chunks)+" WHERE "+q("ns")+" = "+s.d.ph(1)+" AND "+q("ctx_id")+" = "+s.d.ph(2)+" AND "+q("ver")+" = "+s.d.ph(3), m.Namespace, m.ID, m.Version); err != nil {
-		return err
-	}
-	for i := 0; i < len(m.Refs); i += s.d.maxRows {
-		n := min(s.d.maxRows, len(m.Refs)-i)
-		args := make([]any, 0, n*len(chunkCols))
-		for j := i; j < i+n; j++ {
-			r := m.Refs[j]
-			args = append(args, m.Namespace, m.ID, m.Version, int64(j), r.Address, r.Offset, r.Size)
-		}
-		if _, err = tx.ExecContext(ctx, s.d.insertRows(s.t(l.Chunks), chunkCols, n, 0), args...); err != nil {
-			return err
-		}
-	}
-	// Move the head forward only.
-	set := []string{"ver", "root_addr", "total_bytes", "chunk_count", "content_type", "strategy", "node_id", "labels", "updated_ms"}
+	// Move the row forward only: the version check and the write are one statement.
+	set := []string{"ver", "root_addr", "total_bytes", "chunk_count", "content_type", "strategy", "node_id", "labels", "updated_ms", "chunk_map"}
 	parts := make([]string, len(set))
 	for i, c := range set {
 		parts[i] = q(c) + " = " + s.d.ph(i+1)
@@ -395,7 +364,7 @@ func (s *store) put(ctx context.Context, l naming.Layout, m *model.Manifest) (er
 	n := len(set)
 	upd := "UPDATE " + s.t(l.Contexts) + " SET " + strings.Join(parts, ", ") +
 		" WHERE " + q("ns") + " = " + s.d.ph(n+1) + " AND " + q("ctx_id") + " = " + s.d.ph(n+2) + " AND " + q("ver") + " < " + s.d.ph(n+3)
-	res, err := tx.ExecContext(ctx, upd, m.Version, m.Root, m.Bytes, int64(len(m.Refs)), nullable(m.ContentType), m.Strategy, m.Node, labelsJSON(m.Labels), m.UpdatedMs,
+	res, err := tx.ExecContext(ctx, upd, m.Version, m.Root, m.Bytes, int64(len(m.Refs)), nullable(m.ContentType), m.Strategy, m.Node, labelsJSON(m.Labels), m.UpdatedMs, s.d.bindText(cmap),
 		m.Namespace, m.ID, m.Version)
 	if err != nil {
 		return err
@@ -415,13 +384,10 @@ func (s *store) put(ctx context.Context, l naming.Layout, m *model.Manifest) (er
 			err = e
 			return err
 		}
-		ins := "INSERT INTO " + s.t(l.Contexts) + " (" + s.cols(headCols) + ") VALUES (" + s.ph(0, len(headCols)) + ")"
-		if _, err = tx.ExecContext(ctx, ins, m.Namespace, m.ID, m.Version, m.Root, m.Bytes, int64(len(m.Refs)), nullable(m.ContentType), m.Strategy, m.Node, labelsJSON(m.Labels), m.CreatedMs, m.UpdatedMs); err != nil {
+		ins := "INSERT INTO " + s.t(l.Contexts) + " (" + s.cols(fullCols) + ") VALUES (" + s.ph(0, len(fullCols)) + ")"
+		if _, err = tx.ExecContext(ctx, ins, m.Namespace, m.ID, m.Version, m.Root, m.Bytes, int64(len(m.Refs)), nullable(m.ContentType), m.Strategy, m.Node, labelsJSON(m.Labels), m.CreatedMs, m.UpdatedMs, s.d.bindText(cmap)); err != nil {
 			return err
 		}
-	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM "+s.t(l.Chunks)+" WHERE "+q("ns")+" = "+s.d.ph(1)+" AND "+q("ctx_id")+" = "+s.d.ph(2)+" AND "+q("ver")+" < "+s.d.ph(3), m.Namespace, m.ID, m.Version); err != nil {
-		return err
 	}
 	return tx.Commit()
 }
@@ -433,22 +399,13 @@ func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
 	}
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
 	q := s.d.quote
-	where := " WHERE " + q("ns") + " = " + s.d.ph(1) + " AND " + q("ctx_id") + " = " + s.d.ph(2)
-	if _, err := tx.ExecContext(ctx, "DELETE FROM "+s.t(l.Chunks)+where, ns, id); err != nil {
-		return false, err
-	}
-	res, err := tx.ExecContext(ctx, "DELETE FROM "+s.t(l.Contexts)+where, ns, id)
+	res, err := s.db.ExecContext(ctx, "DELETE FROM "+s.t(l.Contexts)+" WHERE "+q("ns")+" = "+s.d.ph(1)+" AND "+q("ctx_id")+" = "+s.d.ph(2), ns, id)
 	if err != nil {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
-	return n > 0, tx.Commit()
+	return n > 0, nil
 }
 
 // ---- reads ---------------------------------------------------------------
@@ -477,41 +434,28 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()
 	q := s.d.quote
-	// A concurrent write may replace the chunk rows between the two reads;
-	// the count check catches it and the read is repeated.
-	for attempt := 0; attempt < 3; attempt++ {
-		row := s.db.QueryRowContext(ctx, "SELECT "+s.cols(headCols)+" FROM "+s.t(l.Contexts)+" WHERE "+q("ns")+" = "+s.d.ph(1)+" AND "+q("ctx_id")+" = "+s.d.ph(2), ns, id)
-		h, err := s.scanHead(row)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, model.ErrNotFound
-		}
-		if err != nil {
-			return nil, err
-		}
-		rows, err := s.db.QueryContext(ctx, "SELECT "+s.cols([]string{"addr", "off_bytes", "size_bytes"})+" FROM "+s.t(l.Chunks)+
-			" WHERE "+q("ns")+" = "+s.d.ph(1)+" AND "+q("ctx_id")+" = "+s.d.ph(2)+" AND "+q("ver")+" = "+s.d.ph(3)+" ORDER BY "+q("seq"), ns, id, h.Version)
-		if err != nil {
-			return nil, err
-		}
-		m := &model.Manifest{Head: h}
-		for rows.Next() {
-			var r model.ChunkRef
-			if err := rows.Scan(&r.Address, &r.Offset, &r.Size); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			m.Refs = append(m.Refs, r)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return nil, err
-		}
-		if len(m.Refs) == h.Chunks {
-			return m, nil
-		}
+	row := s.db.QueryRowContext(ctx, "SELECT "+s.cols(fullCols)+" FROM "+s.t(l.Contexts)+" WHERE "+q("ns")+" = "+s.d.ph(1)+" AND "+q("ctx_id")+" = "+s.d.ph(2), ns, id)
+	var h model.Head
+	var ctype, labels sql.NullString
+	var chunks int64
+	dest, text := s.d.scanText()
+	err = row.Scan(&h.Namespace, &h.ID, &h.Version, &h.Root, &h.Bytes, &chunks, &ctype, &h.Strategy, &h.Node, &labels, &h.CreatedMs, &h.UpdatedMs, dest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, model.ErrNotFound
 	}
-	return nil, fmt.Errorf("backend %q: context %s/%s kept changing while it was read", s.cfg.Name, ns, id)
+	if err != nil {
+		return nil, err
+	}
+	h.Chunks = int(chunks)
+	h.ContentType = ctype.String
+	if labels.Valid && labels.String != "" {
+		json.Unmarshal([]byte(labels.String), &h.Labels)
+	}
+	refs, err := chunkmap.FromText(text(), h.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, id, err)
+	}
+	return &model.Manifest{Head: h, Refs: refs}, nil
 }
 
 func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.Head, error) {
@@ -540,7 +484,7 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 }
 
 func (s *store) Refs(ctx context.Context, fn func(string) error) error {
-	tables := []string{s.shared.Chunks}
+	tables := []string{s.shared.Contexts}
 	if s.cfg.PerNamespace {
 		tables = nil
 		nss, err := s.namespaces(ctx)
@@ -552,7 +496,7 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 			if err != nil {
 				return err
 			}
-			tables = append(tables, l.Chunks)
+			tables = append(tables, l.Contexts)
 		}
 	}
 	for _, t := range tables {
@@ -564,18 +508,26 @@ func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 }
 
 func (s *store) refsOf(ctx context.Context, table string, fn func(string) error) error {
-	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT "+s.d.quote("addr")+" FROM "+s.t(table))
+	q := s.d.quote
+	rows, err := s.db.QueryContext(ctx, "SELECT "+q("total_bytes")+", "+q("chunk_map")+" FROM "+s.t(table))
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var a string
-		if err := rows.Scan(&a); err != nil {
+		var total int64
+		dest, text := s.d.scanText()
+		if err := rows.Scan(&total, dest); err != nil {
 			return err
 		}
-		if err := fn(a); err != nil {
+		refs, err := chunkmap.FromText(text(), total)
+		if err != nil {
 			return err
+		}
+		for _, r := range refs {
+			if err := fn(r.Address); err != nil {
+				return err
+			}
 		}
 	}
 	return rows.Err()

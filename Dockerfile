@@ -1,6 +1,6 @@
 # CtxVault container image.
 #
-#   docker build -t ctxvault:0.1.0 .
+#   docker build -t ctxvault:0.2.0 .
 #   docker build --build-arg DRIVER_VERSIONS="postgres=v5.12.0 oracle=v2.8.24" -t ctxvault:custom .
 #   docker build --build-arg BUILD_TAGS="no_oracle no_sqlserver" -t ctxvault:slim .
 #
@@ -8,7 +8,7 @@
 # must be a persistent volume: the addresses stored in the mapping databases
 # point at the files there.
 FROM golang:1.27-bookworm AS build
-ARG VERSION=0.1.0
+ARG VERSION=0.2.0
 ARG COMMIT=unknown
 ARG BUILD_DATE=unknown
 ARG DRIVER_VERSIONS=""
@@ -25,7 +25,7 @@ RUN CGO_ENABLED=0 go build -trimpath -tags "$BUILD_TAGS" \
  && /out/ctxvault drivers
 
 FROM gcr.io/distroless/static-debian12:nonroot
-ARG VERSION=0.1.0
+ARG VERSION=0.2.0
 LABEL org.opencontainers.image.title="ctxvault" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.source="https://github.com/snclabs/ctxvault" \

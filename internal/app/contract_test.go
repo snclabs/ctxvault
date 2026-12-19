@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -230,7 +231,7 @@ func runContract(t *testing.T, cfg backend.Config) {
 	if err := b.Ping(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if l := b.Layout(); l["contexts"] == "" {
+	if l := b.Layout(); l["contexts"] == "" || l["chunks"] != "" {
 		t.Fatalf("layout: %v", l)
 	}
 }
@@ -327,5 +328,64 @@ func TestConcurrentWritersSameContext(t *testing.T) {
 				t.Fatalf("reading the winner back: %v", err)
 			}
 		})
+	}
+}
+
+// A context is one record in the mapping database: one row, whatever the
+// number of chunks, and no table of chunk rows.
+func TestOneRecordPerContext(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "m.db")
+	b := openBackend(t, backend.Config{Name: "t", Kind: "sqlite", DSN: dsn, Prefix: "cv", AutoCreate: true})
+	ctx := context.Background()
+	for i, n := range []int{1, 1201, 10000} {
+		if err := b.Put(ctx, manifest("ns", fmt.Sprintf("doc-%d", i), 10+int64(i), n, fmt.Sprint(n))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var rows int
+	db.QueryRow(`SELECT COUNT(*) FROM "cv_contexts"`).Scan(&rows)
+	if rows != 3 {
+		t.Fatalf("%d rows for 3 contexts", rows)
+	}
+	var tables []string
+	r, _ := db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
+	for r.Next() {
+		var n string
+		r.Scan(&n)
+		tables = append(tables, n)
+	}
+	r.Close()
+	if strings.Join(tables, ",") != "cv_contexts,cv_meta,cv_nodes" {
+		t.Fatalf("tables: %v", tables)
+	}
+	var cmap string
+	db.QueryRow(`SELECT "chunk_map" FROM "cv_contexts" WHERE "ctx_id" = 'doc-2'`).Scan(&cmap)
+	if !strings.HasPrefix(cmap, "cvm1:") || len(cmap) > 500_000 {
+		t.Fatalf("chunk map of 10,000 chunks: %d bytes, prefix %q", len(cmap), cmap[:min(5, len(cmap))])
+	}
+	if m, err := b.Get(ctx, "ns", "doc-2"); err != nil || len(m.Refs) != 10000 {
+		t.Fatalf("read back: %v", err)
+	}
+}
+
+// A database written by an earlier schema is refused, not mixed with the new layout.
+func TestOlderSchemaRefused(t *testing.T) {
+	dsn := filepath.Join(t.TempDir(), "m.db")
+	openBackend(t, backend.Config{Name: "t", Kind: "sqlite", DSN: dsn, Prefix: "cv", AutoCreate: true})
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Exec(`UPDATE "cv_meta" SET "v" = '1' WHERE "k" = 'schema_version'`)
+	db.Close()
+	b, _ := backend.New(backend.Config{Name: "t", Kind: "sqlite", DSN: dsn, Prefix: "cv", AutoCreate: true})
+	defer b.Close()
+	if err := b.Open(context.Background()); !errors.Is(err, backend.ErrOlderSchema) || !strings.Contains(err.Error(), "export with the earlier release") {
+		t.Fatalf("schema 1: %v", err)
 	}
 }
