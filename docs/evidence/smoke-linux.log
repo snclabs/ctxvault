@@ -1,0 +1,10 @@
+{"time":"2026-12-19T12:27:13.060718014+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"chunks":"ctxvault_chunks","contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
+ok    stored bytes read back unchanged
+ok    node id unchanged after restart
+ok    chunk files unchanged after restart (48)
+ok    addresses unchanged after restart
+ok    bytes unchanged after restart
+ok    a second copy adds no chunk
+ok    listing
+ok    gc keeps chunks still used by another context
+smoke: all checks passed

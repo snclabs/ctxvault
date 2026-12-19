@@ -1,0 +1,31 @@
+# Verification record — 0.1.0
+
+Run on Linux x86-64 (Ubuntu 26.04, Go 1.27.5) on 2026-12-19. "PASS" means
+the check ran and passed; "NOT RUN" means it did not run here and nothing is
+claimed about it.
+
+| Check | Result | Log |
+|---|---|---|
+| `gofmt -l .` empty, `go vet ./...` | PASS | — |
+| Unit tests: chunker (lossless, bounds, UTF-8, paragraph preference, shift resistance), chunk store (dedup, reopen, corruption, quota), naming, configuration | PASS | test-databases.log |
+| Backend contract, shared and per-namespace layouts: SQLite | PASS | test-databases.log |
+| Backend contract: PostgreSQL 18.7 | PASS | test-databases.log |
+| Backend contract: MariaDB 11.8.6 (MySQL protocol) | PASS | test-databases.log |
+| Backend contract: Redis 8.0.5 | PASS | test-databases.log |
+| 16 concurrent writers × 5 replacements of one context: SQLite, PostgreSQL, MariaDB, Redis | PASS | test-databases.log |
+| HTTP API end to end: auth roles, range, ETag, dedup, listing, restart (same node id, chunks, addresses, bytes), second node fetching and replicating chunks, delete, GC keeping shared chunks | PASS | test-databases.log |
+| HTTP and HTTPS together, redirect, readiness, metrics; size and chunk limits | PASS | test-databases.log |
+| Every test under the race detector, with the real databases | PASS | race.log |
+| Real binary: init, serve, CLI put/get/ls/rm/gc, process restart keeps node id, 48 chunk files, addresses and bytes | PASS | smoke-linux.log |
+| Cross-builds: linux, darwin, windows × amd64, arm64 (no C compiler) | PASS | cross-build.log |
+| Build without drivers (tags), refusal of a left-out kind | PASS | — |
+| Driver version change (`scripts/drivers.sh set`), `driver_version` refusal | PASS | — |
+| Helm lint and render; rendered configuration passes `ctxvault check`; refusal of several replicas on SQLite | PASS | — |
+| Backend contract: Oracle, SQL Server, MongoDB, Cassandra/ScyllaDB, DynamoDB, Elasticsearch/OpenSearch | NOT RUN | no server available here |
+| Container image build and Compose | NOT RUN | no container runtime here |
+| Running on macOS and Windows | NOT RUN | cross-built only |
+| Helm install on a cluster | NOT RUN | rendered only |
+
+The manual CI workflow (`.github/workflows/ci.yml`) runs the contract tests
+against PostgreSQL, MySQL 8.4, Redis and MongoDB service containers when it
+is started from the Actions tab.

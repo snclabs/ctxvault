@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "ctxvault.fullname" . }}
+  labels: {{- include "ctxvault.labels" . | nindent 4 }}
+data:
+  ctxvault.yaml: |
+    config_version: 1
+    server:
+      http:
+        listen: "0.0.0.0:8080"
+      {{- if .Values.server.tls.secretName }}
+      https:
+        listen: "0.0.0.0:8443"
+        cert_file: /etc/ctxvault/tls/tls.crt
+        key_file: /etc/ctxvault/tls/tls.key
+      redirect_http_to_https: {{ .Values.server.tls.redirectHTTP }}
+      {{- end }}
+    auth:
+      required: true
+      tokens:
+        - name: admin
+          role: admin
+          token_env: CTXVAULT_ADMIN_TOKEN
+        - name: app
+          role: write
+          token_env: CTXVAULT_APP_TOKEN
+    storage:
+      data_dir: /var/lib/ctxvault
+      max_bytes: {{ .Values.storage.maxBytes | quote }}
+      compression: {{ .Values.storage.compression }}
+    chunking:
+      strategy: {{ .Values.chunking.strategy }}
+      target: {{ .Values.chunking.target | quote }}
+    limits:
+      max_body_bytes: {{ .Values.server.maxBodyBytes | quote }}
+      max_concurrent_requests: {{ .Values.server.maxConcurrentRequests }}
+    mapping:
+      write_policy: {{ .Values.mapping.writePolicy }}
+      startup_wait: 180s
+      backends:
+        - name: main
+          kind: {{ .Values.mapping.kind }}
+          {{- if include "ctxvault.useDSN" . }}
+          dsn_env: CTXVAULT_DSN
+          {{- else }}
+          dsn: /var/lib/ctxvault/mapping.db
+          {{- end }}
+          prefix: {{ .Values.mapping.prefix | quote }}
+          {{- with .Values.mapping.template }}
+          template: {{ . | quote }}
+          {{- end }}
+          per_namespace: {{ .Values.mapping.perNamespace }}
+          auto_create: {{ .Values.mapping.autoCreate }}
+          {{- with .Values.mapping.schema }}
+          schema: {{ . | quote }}
+          {{- end }}
+          {{- with .Values.mapping.driverVersion }}
+          driver_version: {{ . | quote }}
+          {{- end }}
+          timeout: {{ .Values.mapping.timeout }}
+          max_open: {{ .Values.mapping.maxOpen }}
+    peers:
+      token_env: CTXVAULT_APP_TOKEN
+      {{- if .Values.server.tls.secretName }}
+      ca_file: /etc/ctxvault/tls/ca.crt
+      {{- end }}
+    gc:
+      interval: {{ .Values.gc.interval }}
+      grace: {{ .Values.gc.grace }}
+    log:
+      level: {{ .Values.log.level }}
+      format: json

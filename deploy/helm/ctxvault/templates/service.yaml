@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ctxvault.fullname" . }}
+  labels: {{- include "ctxvault.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  selector: {{- include "ctxvault.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.httpPort }}
+      targetPort: http
+    {{- if .Values.server.tls.secretName }}
+    - name: https
+      port: {{ .Values.service.httpsPort }}
+      targetPort: https
+    {{- end }}
+---
+# Stable DNS names per replica (<pod>.<release>-headless), used by replicas
+# to fetch each other's chunks.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "ctxvault.fullname" . }}-headless
+  labels: {{- include "ctxvault.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {{- include "ctxvault.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+    {{- if .Values.server.tls.secretName }}
+    - name: https
+      port: 8443
+      targetPort: https
+    {{- end }}

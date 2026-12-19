@@ -1,0 +1,9 @@
+CtxVault {{ .Chart.AppVersion }} is starting ({{ .Values.replicaCount }} replica(s), mapping database: {{ .Values.mapping.kind }}).
+
+Tokens{{ if not .Values.auth.existingSecret }} (generated once, kept across upgrades){{ end }}:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "ctxvault.authSecret" . }} -o jsonpath='{.data.app-token}' | base64 -d
+
+Try it:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "ctxvault.fullname" . }} 8080:{{ .Values.service.httpPort }}
+  curl -H "Authorization: Bearer $TOKEN" -X PUT --data-binary @notes.md http://127.0.0.1:8080/v1/contexts/default/notes
+  curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/contexts/default/notes/manifest

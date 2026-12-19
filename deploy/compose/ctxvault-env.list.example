@@ -1,0 +1,10 @@
+# Copy to ctxvault-env.list. One CTXVAULT_<PATH>=value per line; each
+# overrides a setting of configs/container.yaml.
+#CTXVAULT_LOG__LEVEL=debug
+#CTXVAULT_LIMITS__MAX_BODY_BYTES=256MiB
+#CTXVAULT_CHUNKING__STRATEGY=text
+#CTXVAULT_MAPPING__BACKENDS__0__PREFIX=app
+#CTXVAULT_MAPPING__BACKENDS__0__PER_NAMESPACE=true
+# The opensearch demo cluster uses a self-signed certificate (development only):
+#CTXVAULT_MAPPING__BACKENDS__0__TLS__ENABLED=true
+#CTXVAULT_MAPPING__BACKENDS__0__TLS__INSECURE_SKIP_VERIFY=true

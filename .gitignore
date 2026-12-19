@@ -1,0 +1,7 @@
+/dist/
+/vault/
+/data/
+*.test
+*.out
+coverage.*
+/deploy/compose/ctxvault-env.list

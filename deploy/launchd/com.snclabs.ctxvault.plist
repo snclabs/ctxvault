@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS service.
+    sudo install -m 0755 ctxvault /usr/local/bin/ctxvault
+    sudo ctxvault init -dir /usr/local/etc/ctxvault
+    (set storage.data_dir to /usr/local/var/ctxvault in ctxvault.yaml)
+    sudo cp com.snclabs.ctxvault.plist /Library/LaunchDaemons/
+    sudo launchctl bootstrap system /Library/LaunchDaemons/com.snclabs.ctxvault.plist
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.snclabs.ctxvault</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/ctxvault</string>
+    <string>serve</string>
+    <string>--config</string>
+    <string>/usr/local/etc/ctxvault/ctxvault.yaml</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ExitTimeOut</key><integer>45</integer>
+  <key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>65536</integer></dict>
+  <key>StandardOutPath</key><string>/usr/local/var/log/ctxvault.log</string>
+  <key>StandardErrorPath</key><string>/usr/local/var/log/ctxvault.log</string>
+</dict>
+</plist>

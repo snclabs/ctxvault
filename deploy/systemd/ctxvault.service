@@ -1,0 +1,49 @@
+# /etc/systemd/system/ctxvault.service
+#
+#   sudo useradd --system --home /var/lib/ctxvault --shell /usr/sbin/nologin ctxvault
+#   sudo install -m 0755 ctxvault /usr/local/bin/ctxvault
+#   sudo ctxvault init --dir /etc/ctxvault --kind postgres     # then edit /etc/ctxvault/secrets/dsn
+#   sudo sed -i 's|^  data_dir: data|  data_dir: /var/lib/ctxvault|' /etc/ctxvault/ctxvault.yaml
+#   sudo chown -R root:ctxvault /etc/ctxvault && sudo chmod -R g+rX /etc/ctxvault
+#   sudo systemctl daemon-reload && sudo systemctl enable --now ctxvault
+[Unit]
+Description=CtxVault context chunk store
+Documentation=https://github.com/snclabs/ctxvault
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=ctxvault
+Group=ctxvault
+ExecStart=/usr/local/bin/ctxvault serve --config /etc/ctxvault/ctxvault.yaml
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=45
+StateDirectory=ctxvault
+StateDirectoryMode=0750
+
+# Resource limits (adjust to the host).
+LimitNOFILE=65536
+MemoryMax=2G
+CPUQuota=200%
+TasksMax=4096
+
+# Hardening: the service writes only to /var/lib/ctxvault.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/ctxvault
+
+[Install]
+WantedBy=multi-user.target

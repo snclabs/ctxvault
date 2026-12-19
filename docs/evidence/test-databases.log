@@ -1,0 +1,160 @@
+postgres on 53165
+WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.
+mariadb on 40175
+redis on 55271
+?   	github.com/snclabs/ctxvault/cmd/ctxvault	[no test files]
+?   	github.com/snclabs/ctxvault/internal/address	[no test files]
+?   	github.com/snclabs/ctxvault/internal/api	[no test files]
+=== RUN   TestBackendContract
+=== RUN   TestBackendContract/sqlite
+=== RUN   TestBackendContract/sqlite/per_namespace
+=== RUN   TestBackendContract/postgres
+=== RUN   TestBackendContract/postgres/per_namespace
+=== RUN   TestBackendContract/mysql
+=== RUN   TestBackendContract/mysql/per_namespace
+=== RUN   TestBackendContract/oracle
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_ORACLE_DSN to run against a real server
+=== RUN   TestBackendContract/oracle/per_namespace
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_ORACLE_DSN to run against a real server
+=== RUN   TestBackendContract/sqlserver
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_SQLSERVER_DSN to run against a real server
+=== RUN   TestBackendContract/sqlserver/per_namespace
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_SQLSERVER_DSN to run against a real server
+=== RUN   TestBackendContract/redis
+=== RUN   TestBackendContract/redis/per_namespace
+=== RUN   TestBackendContract/mongodb
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_MONGODB_DSN to run against a real server
+=== RUN   TestBackendContract/mongodb/per_namespace
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_MONGODB_DSN to run against a real server
+=== RUN   TestBackendContract/cassandra
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_CASSANDRA_DSN to run against a real server
+=== RUN   TestBackendContract/cassandra/per_namespace
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_CASSANDRA_DSN to run against a real server
+=== RUN   TestBackendContract/dynamodb
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_DYNAMODB_DSN to run against a real server
+=== RUN   TestBackendContract/dynamodb/per_namespace
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_DYNAMODB_DSN to run against a real server
+=== RUN   TestBackendContract/elasticsearch
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_ELASTICSEARCH_DSN to run against a real server
+=== RUN   TestBackendContract/elasticsearch/per_namespace
+    contract_test.go:88: NOT RUN: set CTXVAULT_TEST_ELASTICSEARCH_DSN to run against a real server
+--- PASS: TestBackendContract (0.20s)
+    --- PASS: TestBackendContract/sqlite (0.01s)
+    --- PASS: TestBackendContract/sqlite/per_namespace (0.01s)
+    --- PASS: TestBackendContract/postgres (0.04s)
+    --- PASS: TestBackendContract/postgres/per_namespace (0.06s)
+    --- PASS: TestBackendContract/mysql (0.04s)
+    --- PASS: TestBackendContract/mysql/per_namespace (0.03s)
+    --- SKIP: TestBackendContract/oracle (0.00s)
+    --- SKIP: TestBackendContract/oracle/per_namespace (0.00s)
+    --- SKIP: TestBackendContract/sqlserver (0.00s)
+    --- SKIP: TestBackendContract/sqlserver/per_namespace (0.00s)
+    --- PASS: TestBackendContract/redis (0.01s)
+    --- PASS: TestBackendContract/redis/per_namespace (0.01s)
+    --- SKIP: TestBackendContract/mongodb (0.00s)
+    --- SKIP: TestBackendContract/mongodb/per_namespace (0.00s)
+    --- SKIP: TestBackendContract/cassandra (0.00s)
+    --- SKIP: TestBackendContract/cassandra/per_namespace (0.00s)
+    --- SKIP: TestBackendContract/dynamodb (0.00s)
+    --- SKIP: TestBackendContract/dynamodb/per_namespace (0.00s)
+    --- SKIP: TestBackendContract/elasticsearch (0.00s)
+    --- SKIP: TestBackendContract/elasticsearch/per_namespace (0.00s)
+=== RUN   TestAutoCreateOffAndTemplates
+--- PASS: TestAutoCreateOffAndTemplates (0.00s)
+=== RUN   TestConcurrentWritersSameContext
+=== RUN   TestConcurrentWritersSameContext/sqlite
+=== RUN   TestConcurrentWritersSameContext/postgres
+=== RUN   TestConcurrentWritersSameContext/mysql
+=== RUN   TestConcurrentWritersSameContext/oracle
+    contract_test.go:273: NOT RUN: set CTXVAULT_TEST_ORACLE_DSN
+=== RUN   TestConcurrentWritersSameContext/sqlserver
+    contract_test.go:273: NOT RUN: set CTXVAULT_TEST_SQLSERVER_DSN
+=== RUN   TestConcurrentWritersSameContext/redis
+=== RUN   TestConcurrentWritersSameContext/mongodb
+    contract_test.go:273: NOT RUN: set CTXVAULT_TEST_MONGODB_DSN
+=== RUN   TestConcurrentWritersSameContext/cassandra
+    contract_test.go:273: NOT RUN: set CTXVAULT_TEST_CASSANDRA_DSN
+=== RUN   TestConcurrentWritersSameContext/dynamodb
+    contract_test.go:273: NOT RUN: set CTXVAULT_TEST_DYNAMODB_DSN
+=== RUN   TestConcurrentWritersSameContext/elasticsearch
+    contract_test.go:273: NOT RUN: set CTXVAULT_TEST_ELASTICSEARCH_DSN
+--- PASS: TestConcurrentWritersSameContext (0.41s)
+    --- PASS: TestConcurrentWritersSameContext/sqlite (0.20s)
+    --- PASS: TestConcurrentWritersSameContext/postgres (0.07s)
+    --- PASS: TestConcurrentWritersSameContext/mysql (0.11s)
+    --- SKIP: TestConcurrentWritersSameContext/oracle (0.00s)
+    --- SKIP: TestConcurrentWritersSameContext/sqlserver (0.00s)
+    --- PASS: TestConcurrentWritersSameContext/redis (0.03s)
+    --- SKIP: TestConcurrentWritersSameContext/mongodb (0.00s)
+    --- SKIP: TestConcurrentWritersSameContext/cassandra (0.00s)
+    --- SKIP: TestConcurrentWritersSameContext/dynamodb (0.00s)
+    --- SKIP: TestConcurrentWritersSameContext/elasticsearch (0.00s)
+=== RUN   TestShippedConfigurations
+--- PASS: TestShippedConfigurations (0.00s)
+=== RUN   TestStoreReadRestartAndPeers
+--- PASS: TestStoreReadRestartAndPeers (0.05s)
+=== RUN   TestHTTPAndHTTPS
+--- PASS: TestHTTPAndHTTPS (0.01s)
+=== RUN   TestLimits
+--- PASS: TestLimits (0.00s)
+PASS
+ok  	github.com/snclabs/ctxvault/internal/app	0.689s
+?   	github.com/snclabs/ctxvault/internal/backend	[no test files]
+?   	github.com/snclabs/ctxvault/internal/backend/cassstore	[no test files]
+?   	github.com/snclabs/ctxvault/internal/backend/dynamostore	[no test files]
+?   	github.com/snclabs/ctxvault/internal/backend/mongostore	[no test files]
+?   	github.com/snclabs/ctxvault/internal/backend/redisstore	[no test files]
+?   	github.com/snclabs/ctxvault/internal/backend/searchstore	[no test files]
+?   	github.com/snclabs/ctxvault/internal/backend/sqlstore	[no test files]
+=== RUN   TestLosslessAndBounded
+--- PASS: TestLosslessAndBounded (0.05s)
+=== RUN   TestTextPrefersParagraphs
+--- PASS: TestTextPrefersParagraphs (0.00s)
+=== RUN   TestCDCResistsShifts
+--- PASS: TestCDCResistsShifts (0.00s)
+=== RUN   TestResolveAndNormalize
+--- PASS: TestResolveAndNormalize (0.00s)
+PASS
+ok  	github.com/snclabs/ctxvault/internal/chunker	0.058s
+=== RUN   TestPutGetDedupAndReopen
+--- PASS: TestPutGetDedupAndReopen (0.00s)
+=== RUN   TestCorruptionIsDetected
+--- PASS: TestCorruptionIsDetected (0.00s)
+=== RUN   TestCapacityAndDelete
+--- PASS: TestCapacityAndDelete (0.00s)
+PASS
+ok  	github.com/snclabs/ctxvault/internal/chunkstore	0.003s
+=== RUN   TestLoadOverridesAndSecrets
+--- PASS: TestLoadOverridesAndSecrets (0.00s)
+=== RUN   TestCheckReportsProblems
+--- PASS: TestCheckReportsProblems (0.00s)
+=== RUN   TestUnknownKeysAreRefused
+--- PASS: TestUnknownKeysAreRefused (0.00s)
+=== RUN   TestNodeIDSurvivesRestart
+--- PASS: TestNodeIDSurvivesRestart (0.00s)
+=== RUN   TestParseSize
+--- PASS: TestParseSize (0.00s)
+PASS
+ok  	github.com/snclabs/ctxvault/internal/config	0.003s
+?   	github.com/snclabs/ctxvault/internal/metrics	[no test files]
+?   	github.com/snclabs/ctxvault/internal/model	[no test files]
+=== RUN   TestNamesFollowEachDatabase
+--- PASS: TestNamesFollowEachDatabase (0.00s)
+=== RUN   TestLongNamesStayUnique
+--- PASS: TestLongNamesStayUnique (0.00s)
+=== RUN   TestTemplateChecks
+--- PASS: TestTemplateChecks (0.00s)
+PASS
+ok  	github.com/snclabs/ctxvault/internal/naming	0.002s
+?   	github.com/snclabs/ctxvault/internal/vault	[no test files]
+?   	github.com/snclabs/ctxvault/internal/version	[no test files]
+=== RUN   TestParse
+--- PASS: TestParse (0.00s)
+=== RUN   TestParseRejectsWhatItDoesNotSupport
+--- PASS: TestParseRejectsWhatItDoesNotSupport (0.00s)
+=== RUN   TestEmptyDocument
+--- PASS: TestEmptyDocument (0.00s)
+=== RUN   TestOnlyOneDocument
+--- PASS: TestOnlyOneDocument (0.00s)
+PASS
+ok  	github.com/snclabs/ctxvault/internal/yamlite	0.002s

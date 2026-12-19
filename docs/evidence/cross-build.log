@@ -1,0 +1,6 @@
+built dist/linux-amd64/ctxvault
+built dist/linux-arm64/ctxvault
+built dist/darwin-amd64/ctxvault
+built dist/darwin-arm64/ctxvault
+built dist/windows-amd64/ctxvault.exe
+built dist/windows-arm64/ctxvault.exe

@@ -1,0 +1,81 @@
+# Configuration
+
+`ctxvault init --dir DIR` writes a commented `ctxvault.yaml` and tokens;
+`ctxvault check --config FILE [--connect]` reports every problem at once and,
+with `--connect`, opens the databases and creates what is missing.
+
+## Overrides
+
+Every setting can be set by an environment variable: `CTXVAULT_` and the path
+in upper case with `__` between levels. List items take their index.
+
+```bash
+CTXVAULT_SERVER__HTTPS__LISTEN=":8443"
+CTXVAULT_LIMITS__MAX_BODY_BYTES=256MiB
+CTXVAULT_MAPPING__BACKENDS__0__KIND=postgres
+CTXVAULT_MAPPING__BACKENDS__0__DSN=postgres://…
+```
+
+Unknown keys in the file are refused, so a misspelling is reported instead of
+ignored. Sizes accept `512KiB`, `64MiB`, `2GB` or bytes; durations `500ms`,
+`10s`, `1h` or seconds. Secrets can be given inline, as `*_env` (an
+environment variable) or `*_file` (a file, relative to the configuration).
+
+## Reference
+
+| Setting | Default | |
+|---|---|---|
+| `node.id` | kept in `<data_dir>/node.id` | Identity of this node in the mapping databases; generated once and reused on every start |
+| `node.advertise_url` | the bound HTTPS or HTTP address | How other nodes reach this one to fetch chunks |
+| `server.http.listen` | `127.0.0.1:8080` | `""` turns plain HTTP off |
+| `server.https.listen` | `""` | e.g. `:8443`; needs `cert_file` and `key_file` |
+| `server.https.client_ca_file` | `""` | Require client certificates signed by this CA |
+| `server.https.min_version` | `1.2` | `1.2` or `1.3` |
+| `server.redirect_http_to_https` | `false` | Plain HTTP answers health checks and redirects the rest |
+| `server.read_timeout` / `write_timeout` / `idle_timeout` | 60s / 120s / 120s | |
+| `server.shutdown_timeout` | 30s | Requests in progress may finish within this |
+| `auth.required` | `true` | Off only for closed test setups |
+| `auth.tokens[]` | — | `name`, `role` (read, write, admin), `token` / `token_env` / `token_file`; 16+ characters |
+| `storage.data_dir` | `data` | Chunk files. **Keep it on persistent storage** |
+| `storage.max_bytes` | 0 (no limit) | Disk quota for chunks; a full store answers 507 |
+| `storage.compression` | `auto` | `auto` keeps deflate when it saves ≥ 1/8; `none`; `deflate` |
+| `storage.sync` | `true` | fsync files and directories |
+| `chunking.strategy` | `auto` | `auto`, `text`, `cdc`, `fixed` |
+| `chunking.min` / `target` / `max` | per strategy | text 512 B / 4 KiB / 16 KiB; cdc 2 / 8 / 64 KiB; fixed 8 KiB |
+| `chunking.allow_client_override` | `true` | Clients may pass `strategy`, `min`, `target`, `max` |
+| `limits.max_body_bytes` | 64MiB | Largest context |
+| `limits.max_chunks` | 10000 | Most chunks in one context |
+| `limits.max_concurrent_requests` | 256 | More wait up to 2 s, then 503 |
+| `limits.max_list` | 1000 | Largest list page |
+| `mapping.write_policy` | `all` | `all`, `primary` (first database), `any` |
+| `mapping.startup_wait` | 60s | Keep retrying unreachable databases at start |
+| `mapping.backends[]` | — | See below |
+| `peers.token` / `token_env` / `token_file` | — | Token sent to other nodes (read role is enough) |
+| `peers.ca_file` | — | CA for other nodes' HTTPS |
+| `peers.timeout` | 30s | |
+| `peers.replicate_on_read` | `true` | Keep a local copy of fetched chunks |
+| `gc.interval` | 0 (on request only) | e.g. `6h` |
+| `gc.grace` | 1h | Never remove chunks younger than this (≥ 1m) |
+| `log.level` / `log.format` | `info` / `json` | |
+
+### `mapping.backends[]`
+
+| Setting | Default | |
+|---|---|---|
+| `name` | `<kind><index>` | |
+| `kind` | — | See [databases.md](databases.md); aliases such as `mariadb`, `valkey`, `opensearch` work |
+| `dsn` / `dsn_env` / `dsn_file` | — | Connection string |
+| `prefix` | `ctxvault` | First part of every name |
+| `template` | `{prefix}_{object}` | `{prefix}`, `{namespace}`, `{object}` (contexts, chunks, index, meta, nodes) |
+| `per_namespace` | `false` | Separate tables/collections per namespace, created on first use |
+| `auto_create` | `true` | Create missing schemas, tables, indexes, collections, keyspaces, keys |
+| `schema` | `""` | SQL schema (PostgreSQL, SQL Server, Oracle owner, MySQL database), MongoDB database, Cassandra keyspace |
+| `options` | — | Kind-specific, see [databases.md](databases.md) |
+| `timeout` | 10s | Per operation |
+| `max_open` / `max_idle` / `conn_lifetime` | driver default | Connection pool |
+| `tls` | off | `enabled`, `ca_file`, `cert_file`, `key_file`, `server_name`, `insecure_skip_verify` |
+| `driver_version` | `""` | Refuse to start unless the compiled driver has this version |
+
+Several backends can be listed; each write goes to all of them and the write
+policy decides when it counts as stored. Reads use the first backend that
+has the context.

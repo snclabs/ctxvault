@@ -1,0 +1,97 @@
+# HTTP API (v1)
+
+Every endpoint is served on the plain HTTP listener, the HTTPS listener, or
+both. Send `Authorization: Bearer <token>`. Roles: **read** < **write** <
+**admin**; a role includes the ones before it.
+
+Names: a namespace is 1-32 characters, a lower-case letter first, then
+`a-z 0-9 _`. A context id is 1-128 characters from `A-Z a-z 0-9 . _ : @ ~ -`,
+starting with a letter or digit.
+
+## Contexts
+
+| Method and path | Role | Description |
+|---|---|---|
+| `PUT /v1/contexts/{ns}/{id}` | write | Store the request body as context `id`, replacing any previous version |
+| `POST /v1/contexts/{ns}` | write | Store under a new, time-sortable 26-character id |
+| `GET /v1/contexts/{ns}/{id}` | read | The exact bytes. `Range: bytes=a-b` gives 206; `If-None-Match: "<root>"` gives 304 |
+| `HEAD /v1/contexts/{ns}/{id}` | read | Headers only |
+| `GET /v1/contexts/{ns}/{id}/manifest` | read | Head and chunk addresses as JSON |
+| `DELETE /v1/contexts/{ns}/{id}` | write | Remove the mapping (chunks are removed later by garbage collection) |
+| `GET /v1/contexts/{ns}?after=&limit=` | read | Heads in id order; `next` is present when there may be more |
+
+Store options (query parameters of `PUT`/`POST`):
+
+| Parameter | Meaning |
+|---|---|
+| `strategy` | `auto`, `text`, `cdc` or `fixed` (when `chunking.allow_client_override` is on) |
+| `min`, `target`, `max` | chunk sizes in bytes |
+| `label=key=value` | up to 16 labels, repeatable |
+
+The `Content-Type` of the request is stored and returned on `GET`.
+
+Store reply (201):
+
+```json
+{
+  "manifest": {
+    "namespace": "default", "id": "notes", "version": 1734567890123456,
+    "root": "cv1_…", "bytes": 7966, "chunks": 2, "content_type": "text/markdown",
+    "strategy": "text", "node": "host-1a2b3c4d", "created_ms": 1734567890123, "updated_ms": 1734567890123,
+    "refs": [
+      {"address": "cv1_7f3k…", "offset": 0, "size": 4096},
+      {"address": "cv1_m9ad…", "offset": 4096, "size": 3870}
+    ]
+  },
+  "new_chunks": 2,
+  "backends": {"main": "ok"}
+}
+```
+
+`backends` gives the outcome per mapping database: `ok`, `superseded` (that
+database already holds a newer version of this context, which it keeps) or an
+error. When the write policy is not met the reply is **502** with
+`error.code = mapping_write_failed`, the same per-database details and the
+manifest; the chunks are already stored and a retry is safe.
+
+Response headers on `GET`: `ETag` (the root address), `X-Ctxvault-Version`,
+`X-Ctxvault-Root`, `X-Ctxvault-Chunks`, `X-Ctxvault-Backend` (which database
+answered).
+
+## Chunks
+
+| Method and path | Role | Description |
+|---|---|---|
+| `GET /v1/chunks/{address}` | read | One chunk held by this node (used by other nodes) |
+| `HEAD /v1/chunks/{address}` | read | Whether this node holds it |
+| `PUT /v1/chunks` | write | Store one chunk (at most 16 MiB); returns `{address, size, created}` |
+
+## Operations
+
+| Method and path | Role | Description |
+|---|---|---|
+| `GET /v1/backends` | admin | Each mapping database: reachable or not, and the names of its tables/keys |
+| `POST /v1/admin/gc?dry_run=true` | admin | Garbage collection; `dry_run=false` removes |
+| `GET /v1/nodes` | read | Registered nodes and their URLs |
+| `GET /v1/version` | none | Release, contract versions and driver versions |
+| `GET /metrics` | read | Prometheus text format |
+| `GET /healthz` | none | Liveness |
+| `GET /readyz` | none | Readiness: the mapping databases needed by the write policy answer |
+
+## Errors
+
+```json
+{"error": {"code": "not_found", "message": "no such context"}}
+```
+
+| Status | Codes |
+|---|---|
+| 400 | `invalid` |
+| 401 / 403 | `unauthorized`, `forbidden` |
+| 404 | `not_found` |
+| 413 | `too_large`, `too_many_chunks` |
+| 416 | `bad_range` |
+| 502 | `mapping_write_failed`, `chunk_unavailable`, `backend_error` |
+| 503 | `busy` (with `Retry-After`) |
+| 504 | `timeout` |
+| 507 | `store_full` |

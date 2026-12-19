@@ -1,0 +1,662 @@
+// Package vault is the CtxVault service: it splits a context into chunks,
+// keeps the chunks in the local chunk store, writes the context's address
+// mapping to every configured database, and puts contexts back together,
+// fetching chunks that another node wrote from that node.
+package vault
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/snclabs/ctxvault/internal/address"
+	"github.com/snclabs/ctxvault/internal/backend"
+	"github.com/snclabs/ctxvault/internal/chunker"
+	"github.com/snclabs/ctxvault/internal/chunkstore"
+	"github.com/snclabs/ctxvault/internal/metrics"
+	"github.com/snclabs/ctxvault/internal/model"
+)
+
+// Write policies.
+const (
+	WriteAll     = "all"     // every database must accept the write
+	WritePrimary = "primary" // the first database must; the others are best effort
+	WriteAny     = "any"     // at least one database must
+)
+
+// Options configure the service.
+type Options struct {
+	Node            model.Node
+	Chunking        chunker.Options
+	MaxContextBytes int64
+	MaxChunks       int
+	WritePolicy     string
+	PeerToken       string
+	PeerTimeout     time.Duration
+	ReplicateOnRead bool
+	GCGrace         time.Duration
+	Logger          *slog.Logger
+	Metrics         *metrics.Registry
+}
+
+// Named is a configured database.
+type Named struct {
+	Name string
+	Kind string
+	backend.Backend
+}
+
+// Vault is the service. It is safe for concurrent use.
+type Vault struct {
+	opt      Options
+	store    *chunkstore.Store
+	backends []Named
+	http     *http.Client
+	log      *slog.Logger
+	m        *metrics.Registry
+
+	ensured sync.Map // backend name + "/" + namespace -> struct{}
+
+	verMu   sync.Mutex
+	lastVer int64
+
+	nodesMu sync.Mutex
+	nodes   map[string]string // node id -> URL
+	nodesAt time.Time
+}
+
+// Errors returned to callers.
+var (
+	ErrTooLarge   = errors.New("the context is larger than the configured maximum")
+	ErrTooMany    = errors.New("the context has more chunks than the configured maximum")
+	ErrUnreadable = errors.New("a chunk of the context cannot be read")
+)
+
+// BackendError reports per-database outcomes of a write that did not meet
+// the write policy.
+type BackendError struct {
+	Policy  string
+	Results map[string]string
+}
+
+func (e *BackendError) Error() string {
+	var parts []string
+	for _, k := range sortedKeys(e.Results) {
+		parts = append(parts, k+": "+e.Results[k])
+	}
+	return fmt.Sprintf("write policy %q not met: %s", e.Policy, strings.Join(parts, "; "))
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// New creates the service. Backends must already be open.
+func New(store *chunkstore.Store, backends []Named, opt Options) *Vault {
+	if opt.Logger == nil {
+		opt.Logger = slog.Default()
+	}
+	if opt.Metrics == nil {
+		opt.Metrics = metrics.New()
+	}
+	if opt.WritePolicy == "" {
+		opt.WritePolicy = WriteAll
+	}
+	if opt.PeerTimeout <= 0 {
+		opt.PeerTimeout = 30 * time.Second
+	}
+	v := &Vault{opt: opt, store: store, backends: backends, http: &http.Client{Timeout: opt.PeerTimeout}, log: opt.Logger, m: opt.Metrics, nodes: map[string]string{}}
+	v.m.Gauge("ctxvault_chunks_stored", "Chunks in the local chunk store.", func() float64 { return float64(store.Stats().Chunks) })
+	v.m.Gauge("ctxvault_chunk_store_bytes", "Bytes used by the local chunk store on disk.", func() float64 { return float64(store.Stats().Bytes) })
+	return v
+}
+
+// SetPeerTLS replaces the client used to reach other nodes.
+func (v *Vault) SetPeerTLS(c *http.Client) { v.http = c }
+
+// Store returns the local chunk store.
+func (v *Vault) Store() *chunkstore.Store { return v.store }
+
+// Backends returns the configured databases.
+func (v *Vault) Backends() []Named { return v.backends }
+
+// Node returns this node.
+func (v *Vault) Node() model.Node { return v.opt.Node }
+
+// nextVersion returns a version in microseconds since 1970 that is larger
+// than every version this process issued and than floor.
+func (v *Vault) nextVersion(floor int64) int64 {
+	v.verMu.Lock()
+	defer v.verMu.Unlock()
+	n := time.Now().UnixMicro()
+	if n <= v.lastVer {
+		n = v.lastVer + 1
+	}
+	if n <= floor {
+		n = floor + 1
+	}
+	v.lastVer = n
+	return n
+}
+
+func (v *Vault) ensure(ctx context.Context, b Named, ns string) error {
+	key := b.Name + "/" + ns
+	if _, ok := v.ensured.Load(key); ok {
+		return nil
+	}
+	if err := b.Ensure(ctx, ns); err != nil {
+		return err
+	}
+	v.ensured.Store(key, struct{}{})
+	return nil
+}
+
+// PutRequest is a context to store.
+type PutRequest struct {
+	Namespace   string
+	ID          string // empty: a new id is generated
+	ContentType string
+	Labels      map[string]string
+	Chunking    chunker.Options // zero fields take the configured defaults
+	Data        []byte
+}
+
+// PutResult describes a stored context.
+type PutResult struct {
+	Manifest  *model.Manifest   `json:"manifest"`
+	NewChunks int               `json:"new_chunks"`
+	Backends  map[string]string `json:"backends"`
+}
+
+// Put stores a context.
+func (v *Vault) Put(ctx context.Context, req PutRequest) (*PutResult, error) {
+	start := time.Now()
+	if req.ID == "" {
+		req.ID = model.NewID()
+	}
+	if err := model.ValidNamespace(req.Namespace); err != nil {
+		return nil, err
+	}
+	if err := model.ValidID(req.ID); err != nil {
+		return nil, err
+	}
+	if err := model.ValidLabels(req.Labels); err != nil {
+		return nil, err
+	}
+	if err := model.ValidContentType(req.ContentType); err != nil {
+		return nil, err
+	}
+	if v.opt.MaxContextBytes > 0 && int64(len(req.Data)) > v.opt.MaxContextBytes {
+		return nil, ErrTooLarge
+	}
+	opt := v.opt.Chunking
+	if req.Chunking.Strategy != "" {
+		opt.Strategy = req.Chunking.Strategy
+		if opt.Strategy != v.opt.Chunking.Strategy {
+			opt.Min, opt.Target, opt.Max = 0, 0, 0 // the defaults of the requested strategy
+		}
+	}
+	if req.Chunking.Min > 0 {
+		opt.Min = req.Chunking.Min
+	}
+	if req.Chunking.Target > 0 {
+		opt.Target = req.Chunking.Target
+	}
+	if req.Chunking.Max > 0 {
+		opt.Max = req.Chunking.Max
+	}
+	opt.Strategy = chunker.Resolve(opt.Strategy, req.ContentType, req.Data)
+	opt, err := opt.Normalize()
+	if err != nil {
+		return nil, err
+	}
+	ends := chunker.Split(req.Data, opt)
+	if v.opt.MaxChunks > 0 && len(ends) > v.opt.MaxChunks {
+		return nil, fmt.Errorf("%w (%d chunks, maximum %d; raise the target chunk size or limits.max_chunks)", ErrTooMany, len(ends), v.opt.MaxChunks)
+	}
+
+	// Chunks first: the mapping is written only after every chunk is safely
+	// on disk, so a mapping never points at a chunk that does not exist.
+	m := &model.Manifest{Head: model.Head{Namespace: req.Namespace, ID: req.ID, ContentType: req.ContentType, Strategy: opt.Strategy,
+		Node: v.opt.Node.ID, Labels: req.Labels, Bytes: int64(len(req.Data)), Chunks: len(ends)}}
+	newChunks := 0
+	addrs := make([]string, len(ends))
+	sizes := make([]int64, len(ends))
+	prev := 0
+	for i, end := range ends {
+		addr, created, err := v.store.Put(req.Data[prev:end])
+		if err != nil {
+			return nil, fmt.Errorf("storing chunk %d: %w", i, err)
+		}
+		if created {
+			newChunks++
+		}
+		m.Refs = append(m.Refs, model.ChunkRef{Address: addr, Offset: int64(prev), Size: int64(end - prev)})
+		addrs[i], sizes[i] = addr, int64(end-prev)
+		prev = end
+	}
+	m.Root = address.Root(addrs, sizes)
+	now := time.Now().UnixMilli()
+	m.CreatedMs, m.UpdatedMs = now, now
+	v.m.Inc("ctxvault_chunks_written_total", "Chunks written to the local store (new) or found there already (dedup).", uint64(newChunks), "result", "new")
+	v.m.Inc("ctxvault_chunks_written_total", "Chunks written to the local store (new) or found there already (dedup).", uint64(len(ends)-newChunks), "result", "dedup")
+
+	results, err := v.writeMapping(ctx, m)
+	v.m.Observe("ctxvault_put_seconds", "Time to store a context.", time.Since(start))
+	if err != nil {
+		return &PutResult{Manifest: m, NewChunks: newChunks, Backends: results}, err
+	}
+	return &PutResult{Manifest: m, NewChunks: newChunks, Backends: results}, nil
+}
+
+// writeMapping writes m to the databases under the write policy. A
+// database that already holds a newer version keeps it: this write is
+// superseded there, which counts as success because the newest version is
+// what every reader must see.
+func (v *Vault) writeMapping(ctx context.Context, m *model.Manifest) (map[string]string, error) {
+	m.Version = v.nextVersion(0)
+	results := make(map[string]string, len(v.backends))
+	errs := make([]error, len(v.backends))
+	var wg sync.WaitGroup
+	for i, b := range v.backends {
+		wg.Add(1)
+		go func(i int, b Named) {
+			defer wg.Done()
+			t0 := time.Now()
+			err := v.ensure(ctx, b, m.Namespace)
+			if err == nil {
+				err = b.Put(ctx, m)
+			}
+			outcome := "ok"
+			switch {
+			case errors.Is(err, model.ErrStale):
+				outcome = "superseded"
+			case err != nil:
+				outcome = "error"
+			}
+			v.m.Inc("ctxvault_backend_ops_total", "Operations on mapping databases.", 1, "backend", b.Name, "op", "put", "outcome", outcome)
+			v.m.Observe("ctxvault_backend_op_seconds", "Time of operations on mapping databases.", time.Since(t0), "backend", b.Name, "op", "put")
+			errs[i] = err
+		}(i, b)
+	}
+	wg.Wait()
+	okCount := 0
+	for i, b := range v.backends {
+		switch {
+		case errs[i] == nil:
+			results[b.Name] = "ok"
+			okCount++
+		case errors.Is(errs[i], model.ErrStale):
+			results[b.Name] = "superseded"
+			okCount++
+		default:
+			results[b.Name] = errs[i].Error()
+			v.log.Warn("mapping write failed", "backend", b.Name, "namespace", m.Namespace, "id", m.ID, "error", errs[i])
+		}
+	}
+	met := false
+	switch v.opt.WritePolicy {
+	case WriteAll:
+		met = okCount == len(v.backends)
+	case WritePrimary:
+		met = len(v.backends) > 0 && (errs[0] == nil || errors.Is(errs[0], model.ErrStale))
+	case WriteAny:
+		met = okCount > 0
+	}
+	if !met {
+		return results, &BackendError{Policy: v.opt.WritePolicy, Results: results}
+	}
+	return results, nil
+}
+
+// Manifest returns the stored manifest, from the first database in order
+// that has it, and that database's name.
+func (v *Vault) Manifest(ctx context.Context, ns, id string) (*model.Manifest, string, error) {
+	if err := model.ValidNamespace(ns); err != nil {
+		return nil, "", err
+	}
+	if err := model.ValidID(id); err != nil {
+		return nil, "", err
+	}
+	var firstErr error
+	for _, b := range v.backends {
+		if err := v.ensure(ctx, b, ns); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", b.Name, err)
+			}
+			continue
+		}
+		m, err := b.Get(ctx, ns, id)
+		outcome := "ok"
+		switch {
+		case err == nil:
+		case errors.Is(err, model.ErrNotFound):
+			outcome = "not_found"
+		default:
+			outcome = "error"
+		}
+		v.m.Inc("ctxvault_backend_ops_total", "Operations on mapping databases.", 1, "backend", b.Name, "op", "get", "outcome", outcome)
+		if err == nil {
+			return m, b.Name, nil
+		}
+		if !errors.Is(err, model.ErrNotFound) && firstErr == nil {
+			firstErr = fmt.Errorf("%s: %w", b.Name, err)
+			v.log.Warn("mapping read failed", "backend", b.Name, "namespace", ns, "id", id, "error", err)
+		}
+	}
+	if firstErr != nil {
+		return nil, "", firstErr
+	}
+	return nil, "", model.ErrNotFound
+}
+
+// Prepare makes every chunk of m available locally, fetching missing ones
+// from the node that wrote the context. Call it before streaming, so that a
+// missing chunk is reported before any byte is sent.
+func (v *Vault) Prepare(ctx context.Context, m *model.Manifest) error {
+	for _, r := range m.Refs {
+		if v.store.Has(r.Address) {
+			continue
+		}
+		if _, err := v.fetch(ctx, m.Node, r.Address); err != nil {
+			return fmt.Errorf("%w: %s: %v", ErrUnreadable, r.Address, err)
+		}
+	}
+	return nil
+}
+
+// WriteTo writes the bytes of m to w in order; offset and length select a
+// range (length < 0 means to the end).
+func (v *Vault) WriteTo(ctx context.Context, m *model.Manifest, w io.Writer, offset, length int64) error {
+	end := m.Bytes
+	if length >= 0 && offset+length < end {
+		end = offset + length
+	}
+	for _, r := range m.Refs {
+		if r.Offset+r.Size <= offset || r.Offset >= end {
+			continue
+		}
+		data, err := v.chunk(ctx, m.Node, r.Address)
+		if err != nil {
+			return err
+		}
+		lo := max(offset-r.Offset, 0)
+		hi := min(end-r.Offset, r.Size)
+		if _, err := w.Write(data[lo:hi]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (v *Vault) chunk(ctx context.Context, node, addr string) ([]byte, error) {
+	data, err := v.store.Get(addr)
+	if err == nil {
+		return data, nil
+	}
+	if !errors.Is(err, chunkstore.ErrNotFound) {
+		return nil, err
+	}
+	return v.fetch(ctx, node, addr)
+}
+
+// Chunk returns a chunk held by this node.
+func (v *Vault) Chunk(addr string) ([]byte, error) { return v.store.Get(addr) }
+
+// PutChunk stores one chunk and returns its address.
+func (v *Vault) PutChunk(data []byte) (string, bool, error) { return v.store.Put(data) }
+
+func (v *Vault) nodeURL(ctx context.Context, node string, refresh bool) string {
+	v.nodesMu.Lock()
+	u, ok := v.nodes[node]
+	stale := time.Since(v.nodesAt) > time.Minute
+	v.nodesMu.Unlock()
+	if ok && !refresh && !stale {
+		return u
+	}
+	found := map[string]string{}
+	for _, b := range v.backends {
+		ns, err := b.Nodes(ctx)
+		if err != nil {
+			continue
+		}
+		for _, n := range ns {
+			if n.URL != "" {
+				found[n.ID] = n.URL
+			}
+		}
+	}
+	v.nodesMu.Lock()
+	for k, val := range found {
+		v.nodes[k] = val
+	}
+	v.nodesAt = time.Now()
+	u = v.nodes[node]
+	v.nodesMu.Unlock()
+	return u
+}
+
+// fetch reads a chunk from the node that wrote it, checks it against its
+// address and, with replicate_on_read, keeps a local copy.
+func (v *Vault) fetch(ctx context.Context, node, addr string) ([]byte, error) {
+	if node == v.opt.Node.ID || node == "" {
+		return nil, fmt.Errorf("chunk %s is missing from this node's store (%s), which wrote it", addr, v.store.Dir())
+	}
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		u := v.nodeURL(ctx, node, attempt > 0)
+		if u == "" {
+			lastErr = fmt.Errorf("node %q is not registered in any mapping database", node)
+			continue
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(u, "/")+"/v1/chunks/"+addr, nil)
+		if err != nil {
+			return nil, err
+		}
+		if v.opt.PeerToken != "" {
+			req.Header.Set("Authorization", "Bearer "+v.opt.PeerToken)
+		}
+		resp, err := v.http.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, chunker.MaxChunk+1))
+		resp.Body.Close()
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("node %q answered %s", node, resp.Status)
+			continue
+		}
+		if address.Of(data) != addr {
+			v.m.Inc("ctxvault_peer_fetch_total", "Chunks fetched from other nodes.", 1, "outcome", "mismatch")
+			return nil, fmt.Errorf("node %q sent bytes that do not match %s", node, addr)
+		}
+		v.m.Inc("ctxvault_peer_fetch_total", "Chunks fetched from other nodes.", 1, "outcome", "ok")
+		if v.opt.ReplicateOnRead {
+			if _, err := v.store.PutAddr(addr, data); err != nil {
+				v.log.Warn("could not keep a fetched chunk", "address", addr, "error", err)
+			}
+		}
+		return data, nil
+	}
+	v.m.Inc("ctxvault_peer_fetch_total", "Chunks fetched from other nodes.", 1, "outcome", "error")
+	return nil, lastErr
+}
+
+// Delete removes a context from every database. Its chunks stay until a
+// garbage collection finds them unreferenced.
+func (v *Vault) Delete(ctx context.Context, ns, id string) (bool, map[string]string, error) {
+	if err := model.ValidNamespace(ns); err != nil {
+		return false, nil, err
+	}
+	if err := model.ValidID(id); err != nil {
+		return false, nil, err
+	}
+	results := map[string]string{}
+	found := false
+	var failed bool
+	for _, b := range v.backends {
+		err := v.ensure(ctx, b, ns)
+		var ok bool
+		if err == nil {
+			ok, err = b.Delete(ctx, ns, id)
+		}
+		switch {
+		case err != nil:
+			results[b.Name] = err.Error()
+			failed = true
+		case ok:
+			results[b.Name] = "deleted"
+			found = true
+		default:
+			results[b.Name] = "not_found"
+		}
+	}
+	if failed && v.opt.WritePolicy == WriteAll {
+		return found, results, &BackendError{Policy: v.opt.WritePolicy, Results: results}
+	}
+	return found, results, nil
+}
+
+// List returns context heads of a namespace from the first database that answers.
+func (v *Vault) List(ctx context.Context, ns, after string, limit int) ([]model.Head, string, error) {
+	if err := model.ValidNamespace(ns); err != nil {
+		return nil, "", err
+	}
+	var firstErr error
+	for _, b := range v.backends {
+		if err := v.ensure(ctx, b, ns); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		heads, err := b.List(ctx, ns, after, limit)
+		if err == nil {
+			return heads, b.Name, nil
+		}
+		if firstErr == nil {
+			firstErr = fmt.Errorf("%s: %w", b.Name, err)
+		}
+	}
+	return nil, "", firstErr
+}
+
+// GCReport summarizes a garbage collection.
+type GCReport struct {
+	DryRun     bool   `json:"dry_run"`
+	Referenced int    `json:"referenced"`
+	Scanned    int    `json:"scanned"`
+	Removed    int    `json:"removed"`
+	Kept       int    `json:"kept_recent"`
+	FreedBytes int64  `json:"freed_bytes"`
+	Took       string `json:"took"`
+}
+
+// GC removes local chunks that no context in any database references and
+// that are older than the grace period. It stops without removing anything
+// if any database cannot list its references.
+func (v *Vault) GC(ctx context.Context, dryRun bool) (*GCReport, error) {
+	start := time.Now()
+	refs := map[string]struct{}{}
+	for _, b := range v.backends {
+		err := b.Refs(ctx, func(a string) error {
+			refs[a] = struct{}{}
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("garbage collection stopped, nothing removed: %s cannot list references: %w", b.Name, err)
+		}
+	}
+	rep := &GCReport{DryRun: dryRun, Referenced: len(refs)}
+	cutoff := time.Now().Add(-v.opt.GCGrace)
+	type victim struct {
+		addr string
+		size int64
+	}
+	var victims []victim
+	err := v.store.Walk(func(addr string, size int64, mod time.Time) error {
+		rep.Scanned++
+		if _, ok := refs[addr]; ok {
+			return nil
+		}
+		if mod.After(cutoff) {
+			rep.Kept++
+			return nil
+		}
+		victims = append(victims, victim{addr, size})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, vc := range victims {
+		if !dryRun {
+			if err := v.store.Delete(vc.addr); err != nil {
+				return rep, err
+			}
+		}
+		rep.Removed++
+		rep.FreedBytes += vc.size
+	}
+	rep.Took = time.Since(start).Round(time.Millisecond).String()
+	if !dryRun {
+		v.m.Inc("ctxvault_gc_removed_total", "Chunks removed by garbage collection.", uint64(rep.Removed))
+	}
+	return rep, nil
+}
+
+// BackendStatus is the health and layout of one database.
+type BackendStatus struct {
+	Name   string            `json:"name"`
+	Kind   string            `json:"kind"`
+	OK     bool              `json:"ok"`
+	Error  string            `json:"error,omitempty"`
+	Layout map[string]string `json:"layout"`
+}
+
+// Status pings every database.
+func (v *Vault) Status(ctx context.Context) []BackendStatus {
+	out := make([]BackendStatus, len(v.backends))
+	var wg sync.WaitGroup
+	for i, b := range v.backends {
+		wg.Add(1)
+		go func(i int, b Named) {
+			defer wg.Done()
+			st := BackendStatus{Name: b.Name, Kind: b.Kind, Layout: b.Layout(), OK: true}
+			if err := b.Ping(ctx); err != nil {
+				st.OK, st.Error = false, err.Error()
+			}
+			out[i] = st
+		}(i, b)
+	}
+	wg.Wait()
+	return out
+}
+
+// Register records this node in every database (best effort).
+func (v *Vault) Register(ctx context.Context) {
+	n := v.opt.Node
+	n.UpdatedMs = time.Now().UnixMilli()
+	for _, b := range v.backends {
+		if err := b.RegisterNode(ctx, n); err != nil {
+			v.log.Warn("could not register this node", "backend", b.Name, "error", err)
+		}
+	}
+}

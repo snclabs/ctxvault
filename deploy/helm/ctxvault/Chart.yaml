@@ -1,0 +1,10 @@
+apiVersion: v2
+name: ctxvault
+description: Context chunk store that keeps chunks on persistent volumes and their address mapping in your databases
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/snclabs/ctxvault
+sources:
+  - https://github.com/snclabs/ctxvault
+keywords: [context, chunks, llm, rag, storage]

@@ -1,0 +1,142 @@
+# CtxVault with Docker Compose.
+#
+#   cp .env.example .env              # then set the tokens and passwords
+#   docker compose up -d              # CtxVault alone, mapping in SQLite on the volume
+#   docker compose --profile postgres up -d     # with a PostgreSQL mapping database
+#
+# Profiles start one database each: postgres, mysql, mariadb, redis, mongodb,
+# cassandra, sqlserver, oracle, opensearch, dynamodb. Point CtxVault at it
+# with CTXVAULT_KIND and CTXVAULT_DSN in .env (examples there).
+name: ctxvault
+
+x-db-healthcheck: &hc
+  interval: 5s
+  timeout: 5s
+  retries: 60
+
+services:
+  ctxvault:
+    build:
+      context: ../..
+      args:
+        VERSION: ${CTXVAULT_VERSION:-0.1.0}
+        DRIVER_VERSIONS: ${CTXVAULT_DRIVER_VERSIONS:-}
+        BUILD_TAGS: ${CTXVAULT_BUILD_TAGS:-}
+    image: ${CTXVAULT_IMAGE:-ctxvault:0.1.0}
+    restart: unless-stopped
+    # Optional: any CTXVAULT_<PATH>=value line in ctxvault-env.list reaches
+    # the server (for example CTXVAULT_LOG__LEVEL=debug). See ctxvault-env.list.example.
+    env_file:
+      - path: ctxvault-env.list
+        required: false
+    ports:
+      - "${CTXVAULT_PORT:-8080}:8080"
+    environment:
+      CTXVAULT_ADMIN_TOKEN: ${CTXVAULT_ADMIN_TOKEN:?set CTXVAULT_ADMIN_TOKEN in .env}
+      CTXVAULT_APP_TOKEN: ${CTXVAULT_APP_TOKEN:?set CTXVAULT_APP_TOKEN in .env}
+      CTXVAULT_MAPPING__BACKENDS__0__KIND: ${CTXVAULT_KIND:-sqlite}
+      CTXVAULT_MAPPING__BACKENDS__0__DSN: ${CTXVAULT_DSN:-/var/lib/ctxvault/mapping.db}
+      CTXVAULT_NODE__ADVERTISE_URL: http://ctxvault:8080
+      CTXVAULT_MAPPING__STARTUP_WAIT: 180s
+    volumes:
+      - ctxvault-data:/var/lib/ctxvault
+    deploy:
+      resources:
+        limits:
+          cpus: "${CTXVAULT_CPUS:-2}"
+          memory: ${CTXVAULT_MEMORY:-1g}
+
+  postgres:
+    profiles: [postgres]
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ctxvault
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      POSTGRES_DB: ctxvault
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck: { <<: *hc, test: ["CMD-SHELL", "pg_isready -U ctxvault"] }
+
+  mysql:
+    profiles: [mysql]
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ctxvault
+      MYSQL_USER: ctxvault
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes: [mysql-data:/var/lib/mysql]
+
+  mariadb:
+    profiles: [mariadb]
+    image: mariadb:11.8
+    environment:
+      MARIADB_DATABASE: ctxvault
+      MARIADB_USER: ctxvault
+      MARIADB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      MARIADB_ROOT_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes: [mariadb-data:/var/lib/mysql]
+
+  redis:
+    profiles: [redis]
+    image: redis:8
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${DB_PASSWORD:?set DB_PASSWORD in .env}"]
+    volumes: [redis-data:/data]
+
+  mongodb:
+    profiles: [mongodb]
+    image: mongo:8.0
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ctxvault
+      MONGO_INITDB_ROOT_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes: [mongodb-data:/data/db]
+
+  cassandra:
+    profiles: [cassandra]
+    image: cassandra:5.0
+    environment:
+      MAX_HEAP_SIZE: 1G
+      HEAP_NEWSIZE: 200M
+    volumes: [cassandra-data:/var/lib/cassandra]
+
+  sqlserver:
+    profiles: [sqlserver]
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes: [sqlserver-data:/var/opt/mssql]
+
+  oracle:
+    profiles: [oracle]
+    image: container-registry.oracle.com/database/free:latest
+    environment:
+      ORACLE_PWD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes: [oracle-data:/opt/oracle/oradata]
+
+  opensearch:
+    profiles: [opensearch]
+    image: opensearchproject/opensearch:2
+    environment:
+      discovery.type: single-node
+      OPENSEARCH_INITIAL_ADMIN_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes: [opensearch-data:/usr/share/opensearch/data]
+
+  dynamodb:
+    profiles: [dynamodb]
+    image: amazon/dynamodb-local:latest
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/home/dynamodblocal/data"]
+    volumes: [dynamodb-data:/home/dynamodblocal/data]
+
+volumes:
+  ctxvault-data:
+  postgres-data:
+  mysql-data:
+  mariadb-data:
+  redis-data:
+  mongodb-data:
+  cassandra-data:
+  sqlserver-data:
+  oracle-data:
+  opensearch-data:
+  dynamodb-data:

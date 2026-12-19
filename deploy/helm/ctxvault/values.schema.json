@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["image", "persistence", "mapping"],
+  "properties": {
+    "replicaCount": {"type": "integer", "minimum": 1},
+    "persistence": {
+      "type": "object",
+      "required": ["size"],
+      "properties": {"size": {"type": "string", "pattern": "^[0-9]+(Mi|Gi|Ti)$"}}
+    },
+    "mapping": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {"type": "string", "minLength": 1},
+        "writePolicy": {"enum": ["all", "primary", "any"]},
+        "perNamespace": {"type": "boolean"},
+        "autoCreate": {"type": "boolean"}
+      }
+    },
+    "chunking": {
+      "type": "object",
+      "properties": {"strategy": {"enum": ["auto", "text", "cdc", "fixed"]}}
+    },
+    "extraEnv": {"type": "object", "additionalProperties": {"type": "string"}}
+  }
+}

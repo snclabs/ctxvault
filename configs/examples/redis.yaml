@@ -1,0 +1,24 @@
+# CtxVault with redis as the mapping database. Only addresses and chunk
+# metadata are written to redis; chunk bytes stay in storage.data_dir.
+config_version: 1
+server:
+  http:
+    listen: "0.0.0.0:8080"
+auth:
+  tokens:
+    - {name: admin, role: admin, token_file: secrets/admin.token}
+    - {name: app, role: write, token_file: secrets/app.token}
+storage:
+  data_dir: /var/lib/ctxvault
+mapping:
+  backends:
+    - name: main
+      kind: redis
+      # Put the real connection string in the file (or use dsn_env):
+      #   rediss://default:${PASSWORD}@cache.example.internal:6380/0
+      dsn_file: secrets/redis.dsn
+      prefix: ctxvault
+      auto_create: true
+      # options:
+      #   mode: cluster            # standalone (default), cluster or sentinel
+      #   master_name: mymaster    # sentinel only

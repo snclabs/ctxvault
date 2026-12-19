@@ -1,0 +1,34 @@
+# Configuration baked into the container image. Override anything with
+# CTXVAULT_<PATH> environment variables, for example:
+#
+#   CTXVAULT_ADMIN_TOKEN, CTXVAULT_APP_TOKEN        required tokens (16+ characters)
+#   CTXVAULT_MAPPING__BACKENDS__0__KIND=postgres
+#   CTXVAULT_MAPPING__BACKENDS__0__DSN=postgres://user:pass@db:5432/ctxvault
+#   CTXVAULT_NODE__ADVERTISE_URL=http://ctxvault-0.ctxvault:8080
+#
+# With no override the mapping lives in SQLite inside the data volume.
+config_version: 1
+server:
+  http:
+    listen: "0.0.0.0:8080"
+auth:
+  required: true
+  tokens:
+    - name: admin
+      role: admin
+      token_env: CTXVAULT_ADMIN_TOKEN
+    - name: app
+      role: write
+      token_env: CTXVAULT_APP_TOKEN
+storage:
+  data_dir: /var/lib/ctxvault
+mapping:
+  write_policy: all
+  backends:
+    - name: main
+      kind: sqlite
+      dsn: /var/lib/ctxvault/mapping.db
+peers:
+  token_env: CTXVAULT_APP_TOKEN
+log:
+  format: json

@@ -1,0 +1,127 @@
+{{- if and (gt (int .Values.replicaCount) 1) (eq .Values.mapping.kind "sqlite") }}
+{{- fail "replicaCount > 1 needs a shared mapping database; mapping.kind sqlite is local to one pod" }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "ctxvault.fullname" . }}
+  labels: {{- include "ctxvault.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "ctxvault.fullname" . }}-headless
+  replicas: {{ .Values.replicaCount }}
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {{- include "ctxvault.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "ctxvault.selectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "ctxvault.serviceAccountName" . }}
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: 45
+      containers:
+        - name: ctxvault
+          image: "{{ .Values.image.repository }}:{{ default .Chart.AppVersion .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve", "--config", "/etc/ctxvault/ctxvault.yaml"]
+          securityContext: {{- toYaml .Values.securityContext | nindent 12 }}
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            # The pod name is stable across restarts, so the node id is too.
+            - name: CTXVAULT_NODE__ID
+              value: "$(POD_NAME)"
+            - name: CTXVAULT_NODE__ADVERTISE_URL
+              value: "{{ if .Values.server.tls.secretName }}https{{ else }}http{{ end }}://$(POD_NAME).{{ include "ctxvault.fullname" . }}-headless.{{ .Release.Namespace }}.svc:{{ if .Values.server.tls.secretName }}8443{{ else }}8080{{ end }}"
+            - name: CTXVAULT_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ctxvault.authSecret" . }}
+                  key: admin-token
+            - name: CTXVAULT_APP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ctxvault.authSecret" . }}
+                  key: app-token
+            {{- if include "ctxvault.useDSN" . }}
+            - name: CTXVAULT_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ctxvault.dsnSecret" . }}
+                  key: {{ .Values.mapping.dsnKey }}
+            {{- end }}
+            {{- range $k, $v := .Values.extraEnv }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+            {{- if .Values.server.tls.secretName }}
+            - name: https
+              containerPort: 8443
+            {{- end }}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 15
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          resources: {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/ctxvault
+            - name: config
+              mountPath: /etc/ctxvault/ctxvault.yaml
+              subPath: ctxvault.yaml
+              readOnly: true
+            {{- if .Values.server.tls.secretName }}
+            - name: tls
+              mountPath: /etc/ctxvault/tls
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "ctxvault.fullname" . }}
+        {{- if .Values.server.tls.secretName }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.server.tls.secretName }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  # Chunk files: the addresses in the mapping database point here.
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: {{- toYaml .Values.persistence.accessModes | nindent 10 }}
+        {{- with .Values.persistence.storageClass }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}

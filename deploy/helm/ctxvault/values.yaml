@@ -1,0 +1,107 @@
+# Default values for the ctxvault chart.
+
+image:
+  repository: ghcr.io/snclabs/ctxvault
+  tag: ""                # defaults to the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Each replica keeps its own chunk volume and advertises its stable pod DNS
+# name, so replicas fetch each other's chunks when a context was written
+# elsewhere (peers.replicate_on_read keeps a local copy). With more than one
+# replica, use a shared mapping database (not sqlite).
+replicaCount: 1
+
+persistence:
+  size: 20Gi
+  storageClass: ""       # "" = the cluster default
+  accessModes: [ReadWriteOnce]
+
+# Mapping database. Put the connection string in a Secret you manage
+# (existingSecret + dsnKey) or, for trials, in dsn.
+mapping:
+  kind: sqlite           # postgres, mysql, mariadb, oracle, sqlserver, redis, mongodb, cassandra, dynamodb, elasticsearch, ...
+  dsn: ""                # empty with kind sqlite: a file on the chunk volume
+  existingSecret: ""
+  dsnKey: dsn
+  prefix: ctxvault
+  template: ""           # e.g. "{prefix}_{object}"
+  perNamespace: false
+  autoCreate: true
+  schema: ""
+  writePolicy: all
+  driverVersion: ""      # require this driver version in the image
+  timeout: 10s
+  maxOpen: 20
+
+# Tokens. With existingSecret the Secret must hold admin-token and
+# app-token. Otherwise random tokens are generated once and kept across
+# upgrades (read them with kubectl get secret).
+auth:
+  existingSecret: ""
+
+server:
+  # HTTPS: name a kubernetes.io/tls Secret (for example from cert-manager).
+  tls:
+    secretName: ""
+    redirectHTTP: false
+  maxBodyBytes: 64MiB
+  maxConcurrentRequests: 256
+
+chunking:
+  strategy: auto
+  target: 0
+
+storage:
+  maxBytes: 0            # 0 = no limit inside the volume
+  compression: auto
+
+gc:
+  interval: 6h
+  grace: 1h
+
+log:
+  level: info
+
+# Any other setting as CTXVAULT_<PATH> environment variables, e.g.
+#   CTXVAULT_LIMITS__MAX_CHUNKS: "20000"
+extraEnv: {}
+
+service:
+  type: ClusterIP
+  httpPort: 8080
+  httpsPort: 8443
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+podDisruptionBudget:
+  enabled: false
+  maxUnavailable: 1
+
+serviceAccount:
+  create: true
+  name: ""
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

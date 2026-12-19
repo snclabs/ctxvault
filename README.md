@@ -1,0 +1,149 @@
+# CtxVault
+
+**Context chunk store with address mapping in the database you already run.**
+
+[한국어](README.ko.md)
+
+CtxVault splits a context (a prompt, a document, a conversation log, any
+bytes) into chunks, keeps every chunk on the local disk under its content
+address, and writes only the **addresses** (plus offsets, sizes and a
+version) to your database: Oracle, PostgreSQL, MySQL, MariaDB, SQL Server,
+SQLite, Redis, MongoDB, Cassandra, DynamoDB, Elasticsearch and more. Tables,
+collections, indexes and keys are named for each database and created when
+they are missing. Clients talk to it over HTTP or HTTPS.
+
+![CtxVault architecture](docs/images/architecture.svg)
+
+## Why addresses only
+
+- **Your database stays small and fast.** A row holds a 56-character address,
+  not kilobytes of text. Large contexts do not bloat tables, replication or
+  backups of the database you already operate.
+- **Identical chunks are stored once.** An address is the SHA-256 of the
+  bytes, so the same paragraph used by a thousand contexts is one file.
+- **Every read is verified.** A chunk is checked against its address before
+  it is returned; a damaged file is reported, never served.
+- **Restarts change nothing.** Chunk files, addresses and the node identity
+  survive a restart; the mapping lives in your database.
+
+![What is stored where](docs/images/storage-flow.svg)
+
+## Where it fits
+
+| Use | What CtxVault does |
+|---|---|
+| LLM applications that keep long prompts, system instructions or tool output | Stores them once, hands back the exact bytes by id, shares repeated paragraphs between contexts |
+| Conversation and agent memory | Each turn or memory block is a context; listing, versioning and deletion by namespace |
+| RAG document stores | Text chunking on paragraph and sentence boundaries; the database keeps the map, the disk keeps the text |
+| Teams with a mandated database (Oracle, SQL Server, …) | Uses that database for the mapping without putting large payloads in it |
+| Multi-node deployments | Each node keeps its chunks; nodes fetch missing chunks from each other by address and verify them |
+
+It is a storage layer: it does not embed, rank or search text by meaning.
+
+## Supported databases
+
+| Kind (`kind:`) | Also for | Driver | Verified here |
+|---|---|---|---|
+| `postgres` | CockroachDB, YugabyteDB, TimescaleDB, AlloyDB, Aurora PostgreSQL | pgx | **PASS** — PostgreSQL 18 |
+| `mysql` | MariaDB, TiDB, Percona, Aurora MySQL | go-sql-driver/mysql | **PASS** — MariaDB 11.8 |
+| `sqlite` | — | modernc.org/sqlite (pure Go) | **PASS** |
+| `redis` | Valkey, KeyDB, Dragonfly; standalone, cluster, sentinel | go-redis | **PASS** — Redis 8.0 |
+| `oracle` | — | go-ora (pure Go, no client install) | NOT RUN |
+| `sqlserver` | Azure SQL | go-mssqldb | NOT RUN |
+| `mongodb` | DocumentDB, Cosmos DB (Mongo API), FerretDB | mongo-driver | NOT RUN |
+| `cassandra` | ScyllaDB | gocql | NOT RUN |
+| `dynamodb` | DynamoDB Local | built-in HTTP client (own request signing) | NOT RUN |
+| `elasticsearch` | OpenSearch | built-in HTTP client | NOT RUN |
+
+"PASS" means the full backend contract test (`internal/app/contract_test.go`:
+auto-create, round trip of 1,201 chunk rows, newer/older versions, listing,
+references, deletion, node registry, both table layouts) and the
+16-writer concurrency test ran against a real server of that kind. "NOT RUN"
+kinds compile and implement the same contract but have not been run against a
+real server yet; run the same tests yourself with
+`CTXVAULT_TEST_<KIND>_DSN=...` (see [docs/databases.md](docs/databases.md)).
+
+## Quick start
+
+```bash
+sh scripts/build.sh                      # or: go build ./cmd/ctxvault
+dist/host/ctxvault init --dir ./vault    # config + tokens; mapping in SQLite
+dist/host/ctxvault serve --config ./vault/ctxvault.yaml
+```
+
+```bash
+TOKEN=$(cat vault/secrets/app.token)
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: text/markdown" \
+     -X PUT --data-binary @notes.md http://127.0.0.1:8080/v1/contexts/default/notes
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/contexts/default/notes          # the bytes
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8080/v1/contexts/default/notes/manifest # the addresses
+```
+
+Use another database: `ctxvault init --dir ./vault --kind postgres --dsn 'postgres://…'`,
+then `ctxvault check --config ./vault/ctxvault.yaml --connect` creates the
+tables and prints their names. Ready-made configurations for every kind are in
+[configs/examples](configs/examples).
+
+### Docker, Compose, Kubernetes, services
+
+| | |
+|---|---|
+| Docker | `docker build -t ctxvault:0.1.0 .` — runs as non-root, chunks on the `/var/lib/ctxvault` volume |
+| Compose | [deploy/compose](deploy/compose): CtxVault plus an optional database per profile (`--profile postgres`, `mysql`, `oracle`, `mongodb`, …) |
+| Helm | [deploy/helm/ctxvault](deploy/helm/ctxvault): StatefulSet with a volume per replica, stable node ids, HTTPS from a TLS Secret |
+| systemd / launchd / Windows | [deploy/systemd](deploy/systemd), [deploy/launchd](deploy/launchd), [deploy/windows](deploy/windows) |
+
+Binaries build for Linux, macOS and Windows on amd64 and arm64 without a C
+compiler (`sh scripts/build.sh --all`).
+
+## Database drivers and their versions
+
+Drivers are compiled in. Choose their versions, or leave drivers out:
+
+```bash
+sh scripts/drivers.sh list                          # what is in go.mod
+sh scripts/drivers.sh versions postgres             # what you can choose
+sh scripts/drivers.sh set postgres v5.12.0 redis v9.17.0 && sh scripts/build.sh
+ctxvault drivers                                    # what this binary contains
+sh scripts/build.sh --tags "no_oracle no_sqlserver" # smaller binary without them
+docker build --build-arg DRIVER_VERSIONS="postgres=v5.12.0" .
+```
+
+A server can insist on a version: `driver_version: v5.12.0` on a backend makes
+it refuse to start with any other. Details: [docs/drivers.md](docs/drivers.md).
+
+## Tables, keys and names
+
+Names come from a template per backend (`{prefix}_{object}` by default, or
+`{prefix}_{namespace}_{object}` with `per_namespace: true`) and are cleaned
+for each database: Oracle names are upper case and at most 30 characters,
+Cassandra 48, PostgreSQL 63, search indexes lower case; long names get a hash
+suffix so they stay distinct. With `auto_create: true` (the default) missing
+objects are created at start; an object with the same name that CtxVault did
+not create is refused rather than written to.
+
+## Limits and safety
+
+`limits.max_body_bytes`, `limits.max_chunks`, `limits.max_concurrent_requests`,
+`storage.max_bytes` (disk quota), per-database pool size and timeouts, plus
+container, systemd and Kubernetes resource limits. Tokens have roles (read,
+write, admin); HTTPS supports TLS 1.2/1.3, client certificates and certificate
+replacement without a restart. See [docs/configuration.md](docs/configuration.md)
+and [SECURITY.md](SECURITY.md).
+
+## Documentation
+
+[API](docs/api.md) · [Configuration](docs/configuration.md) ·
+[Databases](docs/databases.md) · [Drivers](docs/drivers.md) ·
+[Operations](docs/operations.md) · [Changelog](CHANGELOG.md)
+
+## Versions
+
+`VERSION` holds the release. The HTTP API (`/v1`), the database schema, the
+chunk file format and the configuration format have their own version numbers,
+shown by `GET /v1/version`; a database written by a newer schema is refused.
+
+## License
+
+Apache License 2.0. Third-party modules and their licences:
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

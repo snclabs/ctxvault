@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 560" width="1000" height="560">
+<style>
+ .t{font-family:'Pretendard','Noto Sans KR','Segoe UI',Helvetica,Arial,sans-serif;fill:#0f172a} .m{font-family:'JetBrains Mono','SFMono-Regular',Consolas,monospace;fill:#334155}
+ .h{font-size:20px;font-weight:700} .b{font-size:14px;font-weight:600} .s{font-size:12px;fill:#475569}
+ .w{fill:#ffffff} .mono{font-size:11.5px}
+</style>
+<defs>
+ <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#64748b"/></marker>
+ <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+ <linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eff6ff"/><stop offset="1" stop-color="#dbeafe"/></linearGradient>
+ <linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0fdf4"/><stop offset="1" stop-color="#dcfce7"/></linearGradient>
+ <linearGradient id="g3" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff7ed"/><stop offset="1" stop-color="#ffedd5"/></linearGradient>
+ <filter id="sh" x="-5%" y="-5%" width="110%" height="120%"><feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity=".10"/></filter>
+</defs>
+<rect width="1000" height="560" fill="#f8fafc"/>
+<text x="32" y="44" class="t h" text-anchor="start">CtxVault 구조</text>
+<rect x="32" y="90" width="220" height="84" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" filter="url(#sh)"/>
+<text x="52" y="124" class="t b" text-anchor="start">애플리케이션</text>
+<text x="52" y="148" class="t s" text-anchor="start">HTTP 또는 HTTPS, Bearer 토큰</text>
+<path d="M252,118 L318,118" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#ab)"/>
+<text x="285" y="108" class="t s" text-anchor="middle">PUT 바이트</text>
+<path d="M318,146 L252,146" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#a)"/>
+<text x="285" y="166" class="t s" text-anchor="middle">GET 바이트</text>
+<rect x="320" y="70" width="400" height="250" rx="14" fill="url(#g1)" stroke="#93c5fd" stroke-width="1.5" filter="url(#sh)"/>
+<text x="340" y="102" class="t h" text-anchor="start">CtxVault 노드</text>
+<rect x="342" y="120" width="170" height="66" rx="10" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.5" filter="url(#sh)"/>
+<text x="356" y="147" class="t b" text-anchor="start">조각기</text>
+<text x="356" y="168" class="t s" text-anchor="start">text · cdc · fixed</text>
+<rect x="530" y="120" width="170" height="66" rx="10" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.5" filter="url(#sh)"/>
+<text x="544" y="147" class="t b" text-anchor="start">주소 매퍼</text>
+<text x="544" y="168" class="t s" text-anchor="start">쓰기 정책: all · primary · any</text>
+<rect x="342" y="206" width="358" height="92" rx="10" fill="#ffffff" stroke="#bfdbfe" stroke-width="1.5" filter="url(#sh)"/>
+<text x="356" y="234" class="t b" text-anchor="start">로컬 조각 저장소</text>
+<text x="356" y="255" class="t s" text-anchor="start">SHA-256 주소를 이름으로 한 파일</text>
+<text x="356" y="280" class="m mono" text-anchor="start">chunks/ab/cd/cv1_abcd…xyz</text>
+<path d="M427,186 L427,206" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#ab)"/>
+<path d="M512,153 L530,153" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#ab)"/>
+<rect x="342" y="350" width="358" height="70" rx="14" fill="url(#g3)" stroke="#fdba74" stroke-width="1.5" filter="url(#sh)"/>
+<text x="360" y="380" class="t b" text-anchor="start">영구 볼륨</text>
+<text x="360" y="402" class="t s" text-anchor="start">조각 본문은 여기에만</text>
+<path d="M520,298 L520,350" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#ab)"/>
+<rect x="760" y="70" width="210" height="350" rx="14" fill="url(#g2)" stroke="#86efac" stroke-width="1.5" filter="url(#sh)"/>
+<text x="776" y="100" class="t b" text-anchor="start">매핑 DB</text>
+<text x="776" y="120" class="t s" text-anchor="start">주소만 저장</text>
+<rect x="774" y="134" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="820.0" y="151.5" class="t s" text-anchor="middle">Oracle</text>
+<rect x="872" y="134" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="918.0" y="151.5" class="t s" text-anchor="middle">PostgreSQL</text>
+<rect x="774" y="168" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="820.0" y="185.5" class="t s" text-anchor="middle">MySQL</text>
+<rect x="872" y="168" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="918.0" y="185.5" class="t s" text-anchor="middle">MariaDB</text>
+<rect x="774" y="202" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="820.0" y="219.5" class="t s" text-anchor="middle">SQL Server</text>
+<rect x="872" y="202" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="918.0" y="219.5" class="t s" text-anchor="middle">SQLite</text>
+<rect x="774" y="236" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="820.0" y="253.5" class="t s" text-anchor="middle">Redis</text>
+<rect x="872" y="236" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="918.0" y="253.5" class="t s" text-anchor="middle">Valkey</text>
+<rect x="774" y="270" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="820.0" y="287.5" class="t s" text-anchor="middle">MongoDB</text>
+<rect x="872" y="270" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="918.0" y="287.5" class="t s" text-anchor="middle">Cassandra</text>
+<rect x="774" y="304" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="820.0" y="321.5" class="t s" text-anchor="middle">ScyllaDB</text>
+<rect x="872" y="304" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="918.0" y="321.5" class="t s" text-anchor="middle">DynamoDB</text>
+<rect x="774" y="338" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="820.0" y="355.5" class="t s" text-anchor="middle">Elasticsearch</text>
+<rect x="872" y="338" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="918.0" y="355.5" class="t s" text-anchor="middle">OpenSearch</text>
+<rect x="774" y="372" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="820.0" y="389.5" class="t s" text-anchor="middle">CockroachDB</text>
+<rect x="872" y="372" width="92" height="26" rx="13" fill="#ffffff" stroke="#cbd5e1"/><text x="918.0" y="389.5" class="t s" text-anchor="middle">TiDB</text>
+<path d="M700,153 L760,153" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#ab)"/>
+<rect x="32" y="350" width="250" height="110" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" filter="url(#sh)"/>
+<text x="52" y="384" class="t b" text-anchor="start">다른 CtxVault 노드</text>
+<text x="52" y="406" class="t s" text-anchor="start">없는 조각을 주소로 받아 검증 후 사본 보관</text>
+<text x="52" y="426" class="m mono" text-anchor="start">GET /v1/chunks/{address}</text>
+<path d="M282,400 L342,260" stroke="#64748b" stroke-width="2" fill="none" marker-end="url(#a)" stroke-dasharray="6 5"/>
+<text x="32" y="498" class="t s" text-anchor="start">매핑 DB: 테이블·컬렉션·키 이름 자동 생성, 없으면 만듦</text>
+<text x="32" y="520" class="t s" text-anchor="start">노드 밖으로 나가는 것은 주소·오프셋·크기·버전뿐이고, 바이트는 노드의 볼륨에 남습니다.</text>
+</svg>

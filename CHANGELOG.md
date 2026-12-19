@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes are listed here. Versions follow semantic versioning;
+the HTTP API, database schema, chunk format and configuration format carry
+their own version numbers (`GET /v1/version`).
+
+## 0.1.0 — 2026-12-19
+
+First release.
+
+- Chunking: text (paragraph and sentence boundaries), content-defined (cdc)
+  and fixed-size strategies, lossless, chosen automatically by content.
+- Local chunk store: SHA-256 content addresses, atomic writes, deduplication,
+  optional deflate, disk quota, verification on every read.
+- Mapping databases: PostgreSQL, MySQL/MariaDB, Oracle, SQL Server, SQLite,
+  Redis (standalone, cluster, sentinel), MongoDB, Cassandra/ScyllaDB,
+  DynamoDB, Elasticsearch/OpenSearch; names per database from templates,
+  shared or per-namespace layout, automatic creation, refusal of foreign
+  objects and newer schemas; newest-version-wins writes.
+- Write policies `all`, `primary`, `any`; several databases at once.
+- HTTP and HTTPS (TLS 1.2/1.3, client certificates, certificate reload),
+  bearer tokens with read/write/admin roles, range reads and ETags.
+- Several nodes: chunks fetched from the writing node by address, verified,
+  optionally kept locally; stable node ids across restarts.
+- Garbage collection across all mapping databases with a grace period.
+- Driver versions selectable (`scripts/drivers.sh`, `DRIVER_VERSIONS` build
+  argument), required with `driver_version`, drivers excludable with build tags.
+- Packaging: Docker image, Compose with a profile per database, Helm chart,
+  systemd, launchd and Windows scheduled task; builds for Linux, macOS and
+  Windows on amd64 and arm64.
