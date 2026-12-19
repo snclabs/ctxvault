@@ -131,8 +131,8 @@ ctxvault lookup --file paragraph.md                       # by content, split as
 ```
 
 `POST /v1/lookup` returns **every** context whose address map contains at
-least one of the queried addresses — one shared address is enough — with the
-addresses each one shares. `GET /v1/chunks/{address}/contexts` does the same
+least one of the queried addresses — one shared address is enough — as the
+contexts themselves (their content), with the addresses each one shares. `GET /v1/chunks/{address}/contexts` does the same
 for a single address.
 
 Inside the node there are only chunks under their addresses; the combined

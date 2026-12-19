@@ -55,9 +55,9 @@ Client (flags or CTXVAULT_URL, CTXVAULT_TOKEN, CTXVAULT_CA_FILE):
   ctxvault manifest NS ID
   ctxvault ls       NS [--after ID] [--limit N]
   ctxvault rm       NS ID
-  ctxvault lookup   [--address A]... [--file F] [--namespace NS]... [--refs]
+  ctxvault lookup   [--address A]... [--file F] [--namespace NS]... [--refs] [--no-content]
                     every context sharing at least one address with A... (or
-                    with F, split the way it would be stored)
+                    with F, split the way it would be stored), with its content
   ctxvault backends
   ctxvault gc       [--apply]
 
@@ -483,7 +483,7 @@ func splitArgs(args []string) (pos, flags []string) {
 		a := args[i]
 		if strings.HasPrefix(a, "-") {
 			flags = append(flags, a)
-			if !strings.Contains(a, "=") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && a != "--apply" && a != "--insecure" && a != "--refs" {
+			if !strings.Contains(a, "=") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && a != "--apply" && a != "--insecure" && a != "--refs" && a != "--no-content" {
 				flags = append(flags, args[i+1])
 				i++
 			}
@@ -511,6 +511,7 @@ func client(cmd string, args []string) error {
 	limit := fs.Int("limit", 100, "list at most this many")
 	apply := fs.Bool("apply", false, "gc: remove chunks (default is a dry run)")
 	withRefs := fs.Bool("refs", false, "lookup: include each match's full address list")
+	noContent := fs.Bool("no-content", false, "lookup: list the matching contexts without their content")
 	var addrs, lookNS multi
 	fs.Var(&addrs, "address", "lookup: a chunk address (repeatable)")
 	fs.Var(&lookNS, "namespace", "lookup: only this namespace (repeatable)")
@@ -618,6 +619,9 @@ func client(cmd string, args []string) error {
 			if *withRefs {
 				q.Set("include_refs", "true")
 			}
+			if *noContent {
+				q.Set("include_content", "false")
+			}
 			if *strategy != "" {
 				q.Set("strategy", *strategy)
 			}
@@ -633,7 +637,7 @@ func client(cmd string, args []string) error {
 		if len(addrs) == 0 {
 			return errors.New("usage: ctxvault lookup --address A [--address B]... | --file F")
 		}
-		body, _ := json.Marshal(map[string]any{"addresses": addrs, "namespaces": lookNS, "include_refs": *withRefs})
+		body, _ := json.Marshal(map[string]any{"addresses": addrs, "namespaces": lookNS, "include_refs": *withRefs, "include_content": !*noContent})
 		resp, err = cf.do(http.MethodPost, "/v1/lookup", bytes.NewReader(body), "application/json")
 	case "gc":
 		resp, err = cf.do(http.MethodPost, fmt.Sprintf("/v1/admin/gc?dry_run=%t", !*apply), nil, "")

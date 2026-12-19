@@ -1,4 +1,4 @@
-{"time":"2026-12-19T17:09:36.971029038+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
+{"time":"2026-12-19T17:25:44.789850899+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
 ok    stored bytes read back unchanged
 ok    node id unchanged after restart
 ok    chunk files unchanged after restart (48)
@@ -9,7 +9,7 @@ ok    listing
 ok    lookup by content finds every context sharing an address
 ok    lookup by one address
 ok    gc keeps chunks still used by another context
-{"time":"2026-12-19T17:09:37.584005154+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
+{"time":"2026-12-19T17:25:45.394725447+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
 ok    offline import of the exported bundle
 ok    bytes served by the new installation
 ok    same addresses, now owned by the new node

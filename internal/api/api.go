@@ -24,6 +24,7 @@ package api
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/snclabs/ctxvault/internal/access"
 	"github.com/snclabs/ctxvault/internal/address"
@@ -533,9 +535,10 @@ func (s *Server) putChunk(w http.ResponseWriter, r *http.Request, p *principal) 
 func (s *Server) lookup(w http.ResponseWriter, r *http.Request, p *principal) {
 	q := r.URL.Query()
 	var req struct {
-		Addresses   []string `json:"addresses"`
-		Namespaces  []string `json:"namespaces"`
-		IncludeRefs bool     `json:"include_refs"`
+		Addresses      []string `json:"addresses"`
+		Namespaces     []string `json:"namespaces"`
+		IncludeRefs    bool     `json:"include_refs"`
+		IncludeContent *bool    `json:"include_content"` // default true
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.opt.MaxBodyBytes))
 	if err != nil {
@@ -564,6 +567,8 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request, p *principal) {
 		req.Addresses, fromContent = addrs, addrs
 		req.Namespaces = q["namespace"]
 		req.IncludeRefs = q.Get("include_refs") == "true"
+		withContent := q.Get("include_content") != "false"
+		req.IncludeContent = &withContent
 	} else if err := json.Unmarshal(body, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid", "send {\"addresses\": [...]} as JSON, or any bytes with ?from=content")
 		return
@@ -577,11 +582,45 @@ func (s *Server) lookup(w http.ResponseWriter, r *http.Request, p *principal) {
 		s.fail(w, err)
 		return
 	}
-	out := map[string]any{"queried": res.Queried, "scanned": res.Scanned, "matches": res.Matches, "count": len(res.Matches)}
-	if fromContent != nil {
-		out["query_addresses"] = fromContent
+	s.writeMatches(r.Context(), w, res, fromContent, req.IncludeContent == nil || *req.IncludeContent)
+}
+
+// writeMatches sends a lookup result. With content, each matching context
+// is sent whole, one after the other, so a large result never has to fit
+// in memory at once. Text is sent as "content"; other bytes as
+// "content_base64".
+func (s *Server) writeMatches(ctx context.Context, w http.ResponseWriter, res *vault.LookupResult, queryAddrs []string, withContent bool) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	head := map[string]any{"queried": res.Queried, "scanned": res.Scanned, "count": len(res.Matches)}
+	if queryAddrs != nil {
+		head["query_addresses"] = queryAddrs
 	}
-	writeJSON(w, http.StatusOK, out)
+	hb, _ := json.Marshal(head)
+	w.Write(hb[:len(hb)-1])
+	io.WriteString(w, `,"matches":[`)
+	for i, m := range res.Matches {
+		if i > 0 {
+			io.WriteString(w, ",")
+		}
+		item := map[string]any{}
+		mb, _ := json.Marshal(m)
+		json.Unmarshal(mb, &item)
+		if withContent {
+			data, err := s.v.Content(ctx, m.Namespace, m.ID)
+			switch {
+			case err != nil:
+				item["content_error"] = err.Error()
+			case utf8.Valid(data):
+				item["content"] = string(data)
+			default:
+				item["content_base64"] = base64.StdEncoding.EncodeToString(data)
+			}
+		}
+		b, _ := json.Marshal(item)
+		w.Write(b)
+	}
+	io.WriteString(w, "]}\n")
 }
 
 func (s *Server) chunkContexts(w http.ResponseWriter, r *http.Request, p *principal) {
@@ -594,7 +633,7 @@ func (s *Server) chunkContexts(w http.ResponseWriter, r *http.Request, p *princi
 		s.fail(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"address": r.PathValue("addr"), "scanned": res.Scanned, "matches": res.Matches, "count": len(res.Matches)})
+	s.writeMatches(r.Context(), w, res, nil, r.URL.Query().Get("include_content") != "false")
 }
 
 func (s *Server) nodes(w http.ResponseWriter, r *http.Request, p *principal) {

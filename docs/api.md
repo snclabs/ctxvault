@@ -72,13 +72,16 @@ POST /v1/lookup
 
 200 {"queried": 2, "scanned": 412, "count": 3,
      "matches": [{"namespace": "team", "id": "plan", "version": …, "root": "cv1_…",
-                  "matched": ["cv1_…"], …}, …]}
+                  "matched": ["cv1_…"], "content": "…the whole context…", …}, …]}
 ```
 
 One shared address is enough for a context to match, and every matching
-context is returned (no paging, no limit). `matched` lists the shared
-addresses in the order they appear in that context; `include_refs` adds the
-full address list. Without `namespaces` all namespaces are searched. A lookup
+context is returned (no paging, no limit). **The result is the contexts
+themselves**: each match carries its bytes as `content` (text) or
+`content_base64` (other bytes), streamed one context after the other;
+`"include_content": false` (or `?include_content=false`) returns only the
+list. `matched` lists the shared addresses in the order they appear in that
+context; `include_refs` adds the full address list. Without `namespaces` all namespaces are searched. A lookup
 reads the address map of every context in the namespaces searched, so its
 cost grows with their number; limit the namespaces where you can.
 

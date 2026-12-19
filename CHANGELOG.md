@@ -16,7 +16,8 @@ their own version numbers (`GET /v1/version`).
 - Lookup by address with any-overlap semantics: `POST /v1/lookup` (by
   addresses, or by content split as on store), `GET /v1/chunks/{address}/contexts`
   and `ctxvault lookup` return every context whose address map shares at
-  least one queried address, with the shared addresses.
+  least one queried address — the contexts themselves, content included,
+  streamed one by one — with the shared addresses.
 - The chunk store holds only chunks under their addresses (and the node id):
   a SQLite mapping file inside `storage.data_dir` is refused, and the
   defaults keep it on a separate path and volume (`mapping/`,

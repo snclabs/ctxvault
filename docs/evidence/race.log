@@ -1,12 +1,12 @@
-postgres on 34771
+postgres on 59261
 WARNING: option --ssl-verify-server-cert is disabled, because of an insecure passwordless login.
-mariadb on 53051
-redis on 34467
+mariadb on 55637
+redis on 33585
 ?   	github.com/snclabs/ctxvault/cmd/ctxvault	[no test files]
-ok  	github.com/snclabs/ctxvault/internal/access	1.012s
+ok  	github.com/snclabs/ctxvault/internal/access	1.009s
 ?   	github.com/snclabs/ctxvault/internal/address	[no test files]
 ?   	github.com/snclabs/ctxvault/internal/api	[no test files]
-ok  	github.com/snclabs/ctxvault/internal/app	2.853s
+ok  	github.com/snclabs/ctxvault/internal/app	2.768s
 ?   	github.com/snclabs/ctxvault/internal/backend	[no test files]
 ?   	github.com/snclabs/ctxvault/internal/backend/cassstore	[no test files]
 ?   	github.com/snclabs/ctxvault/internal/backend/dynamostore	[no test files]
@@ -15,10 +15,10 @@ ok  	github.com/snclabs/ctxvault/internal/app	2.853s
 ?   	github.com/snclabs/ctxvault/internal/backend/searchstore	[no test files]
 ?   	github.com/snclabs/ctxvault/internal/backend/sqlstore	[no test files]
 ?   	github.com/snclabs/ctxvault/internal/bundle	[no test files]
-ok  	github.com/snclabs/ctxvault/internal/chunker	1.742s
-ok  	github.com/snclabs/ctxvault/internal/chunkmap	1.149s
-ok  	github.com/snclabs/ctxvault/internal/chunkstore	1.013s
-ok  	github.com/snclabs/ctxvault/internal/config	1.014s
+ok  	github.com/snclabs/ctxvault/internal/chunker	1.730s
+ok  	github.com/snclabs/ctxvault/internal/chunkmap	1.147s
+ok  	github.com/snclabs/ctxvault/internal/chunkstore	1.015s
+ok  	github.com/snclabs/ctxvault/internal/config	1.012s
 ?   	github.com/snclabs/ctxvault/internal/metrics	[no test files]
 ?   	github.com/snclabs/ctxvault/internal/model	[no test files]
 ok  	github.com/snclabs/ctxvault/internal/naming	1.009s

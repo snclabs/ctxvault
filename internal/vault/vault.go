@@ -5,6 +5,7 @@
 package vault
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -593,6 +594,24 @@ func (v *Vault) Adopt(ctx context.Context, m *model.Manifest) (map[string]string
 	}
 	v.verMu.Unlock()
 	return v.writeMapping(ctx, &c)
+}
+
+// Content returns the bytes of a stored context, put back together from its
+// chunks (fetched from the writing node when needed) and verified.
+func (v *Vault) Content(ctx context.Context, ns, id string) ([]byte, error) {
+	m, _, err := v.Manifest(ctx, ns, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := v.Prepare(ctx, m); err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	buf.Grow(int(m.Bytes))
+	if err := v.WriteTo(ctx, m, &buf, 0, -1); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // Chunk returns a chunk held by this node.

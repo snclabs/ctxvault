@@ -20,6 +20,7 @@ type lookupReply struct {
 		Namespace string   `json:"namespace"`
 		ID        string   `json:"id"`
 		Matched   []string `json:"matched"`
+		Content   *string  `json:"content"`
 		Refs      []struct {
 			Address string `json:"address"`
 		} `json:"refs"`
@@ -85,8 +86,22 @@ func TestLookupAnyOverlap(t *testing.T) {
 				json.Unmarshal(data, &r)
 				return r
 			}
-			if r := look(map[string]any{"addresses": []string{addr('3')}}); r.ids() != "one/a,one/b" || r.Count != 2 {
-				t.Fatalf("shared address 3: %s", r.ids())
+			r3 := look(map[string]any{"addresses": []string{addr('3')}})
+			if r3.ids() != "one/a,one/b" || r3.Count != 2 {
+				t.Fatalf("shared address 3: %s", r3.ids())
+			}
+			// The result is the contexts themselves: each match carries its bytes.
+			for _, m := range r3.Matches {
+				want := string(append(block('3'), block('4')...))
+				if m.ID == "a" {
+					want = string(append(append(block('1'), block('2')...), block('3')...))
+				}
+				if m.Content == nil || *m.Content != want {
+					t.Fatalf("content of %s is missing or wrong", m.ID)
+				}
+			}
+			if r := look(map[string]any{"addresses": []string{addr('3')}, "include_content": false}); r.Count != 2 || r.Matches[0].Content != nil {
+				t.Fatalf("include_content false still sent content")
 			}
 			r := look(map[string]any{"addresses": []string{addr('1'), addr('5'), addr('9')}})
 			if r.ids() != "one/a,one/c,two/d" || r.Scanned != 5 {
