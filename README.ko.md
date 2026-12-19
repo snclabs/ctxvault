@@ -41,25 +41,27 @@ SQLite, Redis, MongoDB, Cassandra, DynamoDB, Elasticsearch 등을 지원합니�
 
 ## 지원 DB
 
-| 종류 (`kind:`) | 함께 쓰는 제품 | 드라이버 | 이 환경 검증 |
+| 종류 (`kind:`) | 함께 쓰는 제품 | 드라이버 | 실서버 검증 |
 |---|---|---|---|
-| `postgres` | CockroachDB, YugabyteDB, TimescaleDB, AlloyDB, Aurora PostgreSQL | pgx | **PASS** — PostgreSQL 18 |
-| `mysql` | MariaDB, TiDB, Percona, Aurora MySQL | go-sql-driver/mysql | **PASS** — MariaDB 11.8 |
+| `postgres` | CockroachDB, YugabyteDB, TimescaleDB, AlloyDB, Aurora PostgreSQL | pgx | **PASS** — PostgreSQL 17, 18 |
+| `mysql` | MariaDB, TiDB, Percona, Aurora MySQL | go-sql-driver/mysql | **PASS** — MySQL 8.4, MariaDB 11.8 |
+| `oracle` | — | go-ora (순수 Go, 클라이언트 설치 불필요) | **PASS** — Oracle Database 23ai Free |
+| `sqlserver` | Azure SQL | go-mssqldb | **PASS** — SQL Server 2022 |
 | `sqlite` | — | modernc.org/sqlite (순수 Go) | **PASS** |
-| `redis` | Valkey, KeyDB, Dragonfly. 단일·클러스터·센티널 | go-redis | **PASS** — Redis 8.0 |
-| `oracle` | — | go-ora (순수 Go, 클라이언트 설치 불필요) | 미실행 |
-| `sqlserver` | Azure SQL | go-mssqldb | 미실행 |
-| `mongodb` | DocumentDB, Cosmos DB(Mongo API), FerretDB | mongo-driver | 미실행 |
-| `cassandra` | ScyllaDB | gocql | 미실행 |
-| `dynamodb` | DynamoDB Local | 내장 HTTP 클라이언트 (자체 요청 서명) | 미실행 |
-| `elasticsearch` | OpenSearch | 내장 HTTP 클라이언트 | 미실행 |
+| `redis` | Valkey, KeyDB, Dragonfly. 단일·클러스터·센티널 | go-redis | **PASS** — Redis 8, Valkey 8 (단일 구성) |
+| `mongodb` | DocumentDB, Cosmos DB(Mongo API), FerretDB | mongo-driver | **PASS** — MongoDB 8.0 |
+| `cassandra` | ScyllaDB | gocql | **PASS** — Cassandra 5.0, ScyllaDB 6.2 |
+| `dynamodb` | DynamoDB Local | 내장 HTTP 클라이언트 (자체 요청 서명) | **PASS** — DynamoDB Local (AWS 서비스 자체는 아님) |
+| `elasticsearch` | OpenSearch | 내장 HTTP 클라이언트 | **PASS** — Elasticsearch 8.17, OpenSearch 2 |
 
-"PASS"는 백엔드 계약 테스트 전체(`internal/app/contract_test.go`: 자동 생성,
-조각 1,201개짜리 컨텍스트 왕복, 새 버전·이전 버전, 목록, 참조, 삭제, 노드 등록, 두 가지
-테이블 배치)와 동시 작성자 16개 테스트를 해당 종류의 실제 서버로 돌렸다는
-뜻입니다. "미실행" 종류는 컴파일되고 같은 계약을 구현했지만 실제 서버로는 아직
-돌리지 않았습니다. `CTXVAULT_TEST_<KIND>_DSN=...`으로 같은 테스트를 직접 돌릴 수
-있습니다([docs/databases.md](docs/databases.md)).
+"PASS"는 백엔드 계약 테스트(`internal/app/contract_test.go`: 자동 생성, 조각
+1,201개짜리 컨텍스트 왕복, 조각 5만 개와 문장 지문 2만 개짜리 컨텍스트, 새 버전·이전
+버전, 목록, 참조, 삭제, 노드 등록, 두 가지 테이블 배치), 동시 작성자 16개 테스트,
+겹침 조회·관련 컨텍스트 테스트를 해당 종류의 실제 서버로 돌렸다는 뜻입니다. 서버는
+수동 CI 워크플로가 컨테이너로 띄웁니다([docs/evidence](docs/evidence/README.md)).
+"함께 쓰는 제품"의 나머지는 같은 프로토콜을 쓰지만 직접 돌리지는 않았습니다.
+`CTXVAULT_TEST_<KIND>_DSN=...`으로 같은 테스트를 직접 돌릴 수 있습니다
+([docs/databases.md](docs/databases.md)).
 
 ## 빠른 시작
 

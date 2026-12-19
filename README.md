@@ -43,26 +43,29 @@ It is a storage layer: it does not embed, rank or search text by meaning.
 
 ## Supported databases
 
-| Kind (`kind:`) | Also for | Driver | Verified here |
+| Kind (`kind:`) | Also for | Driver | Verified against a real server |
 |---|---|---|---|
-| `postgres` | CockroachDB, YugabyteDB, TimescaleDB, AlloyDB, Aurora PostgreSQL | pgx | **PASS** — PostgreSQL 18 |
-| `mysql` | MariaDB, TiDB, Percona, Aurora MySQL | go-sql-driver/mysql | **PASS** — MariaDB 11.8 |
+| `postgres` | CockroachDB, YugabyteDB, TimescaleDB, AlloyDB, Aurora PostgreSQL | pgx | **PASS** — PostgreSQL 17 and 18 |
+| `mysql` | MariaDB, TiDB, Percona, Aurora MySQL | go-sql-driver/mysql | **PASS** — MySQL 8.4, MariaDB 11.8 |
+| `oracle` | — | go-ora (pure Go, no client install) | **PASS** — Oracle Database 23ai Free |
+| `sqlserver` | Azure SQL | go-mssqldb | **PASS** — SQL Server 2022 |
 | `sqlite` | — | modernc.org/sqlite (pure Go) | **PASS** |
-| `redis` | Valkey, KeyDB, Dragonfly; standalone, cluster, sentinel | go-redis | **PASS** — Redis 8.0 |
-| `oracle` | — | go-ora (pure Go, no client install) | NOT RUN |
-| `sqlserver` | Azure SQL | go-mssqldb | NOT RUN |
-| `mongodb` | DocumentDB, Cosmos DB (Mongo API), FerretDB | mongo-driver | NOT RUN |
-| `cassandra` | ScyllaDB | gocql | NOT RUN |
-| `dynamodb` | DynamoDB Local | built-in HTTP client (own request signing) | NOT RUN |
-| `elasticsearch` | OpenSearch | built-in HTTP client | NOT RUN |
+| `redis` | Valkey, KeyDB, Dragonfly; standalone, cluster, sentinel | go-redis | **PASS** — Redis 8, Valkey 8 (standalone) |
+| `mongodb` | DocumentDB, Cosmos DB (Mongo API), FerretDB | mongo-driver | **PASS** — MongoDB 8.0 |
+| `cassandra` | ScyllaDB | gocql | **PASS** — Cassandra 5.0, ScyllaDB 6.2 |
+| `dynamodb` | DynamoDB Local | built-in HTTP client (own request signing) | **PASS** — DynamoDB Local (not the AWS service) |
+| `elasticsearch` | OpenSearch | built-in HTTP client | **PASS** — Elasticsearch 8.17, OpenSearch 2 |
 
-"PASS" means the full backend contract test (`internal/app/contract_test.go`:
-auto-create, round trip of a 1,201-chunk context, newer/older versions, listing,
-references, deletion, node registry, both table layouts) and the
-16-writer concurrency test ran against a real server of that kind. "NOT RUN"
-kinds compile and implement the same contract but have not been run against a
-real server yet; run the same tests yourself with
-`CTXVAULT_TEST_<KIND>_DSN=...` (see [docs/databases.md](docs/databases.md)).
+"PASS" means the backend contract test (`internal/app/contract_test.go`:
+auto-create, round trip of a 1,201-chunk context, a 50,000-chunk context
+with 20,000 sentence marks, newer/older versions, listing, references,
+deletion, node registry, both table layouts), the 16-writer concurrency test
+and the lookup and related-context tests ran against a real server of that
+kind, started as a container by the manual CI workflow
+([docs/evidence](docs/evidence/README.md)). The other products in "Also for"
+speak the same protocol but were not run. Run the same tests against your
+own server with `CTXVAULT_TEST_<KIND>_DSN=...`
+(see [docs/databases.md](docs/databases.md)).
 
 ## Quick start
 

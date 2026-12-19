@@ -1,8 +1,12 @@
 # Verification record — 0.2.0
 
-Run on Linux x86-64 (Ubuntu 26.04, Go 1.27.5) on 2026-12-19. "PASS" means
-the check ran and passed; "NOT RUN" means it did not run here and nothing is
-claimed about it.
+"PASS" means the check ran and passed; what did not run is listed at the end
+and nothing is claimed about it.
+
+## Local run
+
+Linux x86-64 (Ubuntu 26.04, Go 1.27.5), 2026-12-19, with PostgreSQL 18.7,
+MariaDB 11.8.6 and Redis 8.0.5 started by `scripts/test-databases.sh`.
 
 | Check | Result | Log |
 |---|---|---|
@@ -31,11 +35,43 @@ claimed about it.
 | Build without drivers (tags), refusal of a left-out kind | PASS | — |
 | Driver version change (`scripts/drivers.sh set`), `driver_version` refusal | PASS | — |
 | Helm lint and render; rendered configuration passes `ctxvault check`; refusal of several replicas on SQLite | PASS | — |
-| Backend contract: Oracle, SQL Server, MongoDB, Cassandra/ScyllaDB, DynamoDB, Elasticsearch/OpenSearch | NOT RUN | no server available here |
-| Container image build and Compose | NOT RUN | no container runtime here |
-| Running on macOS and Windows | NOT RUN | cross-built only |
-| Helm install on a cluster | NOT RUN | rendered only |
+| In-process emulations of the DynamoDB and Elasticsearch APIs (item size limit, conditions, paged scans; strict mappings, external versions, refresh visibility) run the contract when no real server is given | PASS | test-databases.log |
+| Sentence marks: contexts sharing one sentence and no paragraph are related, with the shared sentence named; layout does not change a mark; off when disabled | PASS | test-databases.log |
+| Address key introduced after data exists, rotated, old key dropped (`readdress`), old chunks collected; bundle from another key converted on import | PASS | test-databases.log |
+| Lookup cache: served from memory, own writes, replacements and deletes visible at once | PASS | test-databases.log |
 
-The manual CI workflow (`.github/workflows/ci.yml`) runs the contract tests
-against PostgreSQL, MySQL 8.4, Redis and MongoDB service containers when it
-is started from the Actions tab.
+## Real servers and environments (manual CI)
+
+Run [50471725451](https://github.com/snclabs/ctxvault/actions/runs/50471725451)
+of `.github/workflows/ci.yml` on commit `c2b84d9`, 2026-12-19, GitHub-hosted
+runners. Every job passed. The first run (50470760781) had failed on Oracle
+(an empty first list page: Oracle treats an empty string as NULL) and on one
+Windows-only test expectation; both were fixed before this run.
+
+| Job | What ran | Result |
+|---|---|---|
+| PostgreSQL 17, MySQL 8.4, MariaDB 11.8 | contract, concurrency, lookup and related-context tests against the container | PASS |
+| Oracle Database 23ai Free | the same | PASS |
+| SQL Server 2022 | the same | PASS |
+| Redis 8, Valkey 8 | the same (standalone) | PASS |
+| MongoDB 8.0 | the same | PASS |
+| Cassandra 5.0, ScyllaDB 6.2 | the same | PASS |
+| Elasticsearch 8.17, OpenSearch 2 | the same | PASS |
+| DynamoDB Local | the same, including maps continued over several 400 KB items | PASS |
+| container image and compose | image build; run as uid 65532; store, replace the container, read back from the volumes; health check; graceful stop; Compose with a PostgreSQL mapping database, whose dump does not contain the stored text and holds one row for the context | PASS |
+| helm chart on a kind cluster | chart install; store; delete the pod; read back from the persistent volume with the same node id | PASS |
+| test (ubuntu-latest) | gofmt, vet, tests, race detector, smoke, six cross-builds | PASS |
+| test (macos-latest) | vet, tests, race detector, smoke with the real binary | PASS |
+| test (windows-latest) | vet, tests | PASS |
+
+## Not run
+
+| Check | Why |
+|---|---|
+| Redis cluster and sentinel modes; MySQL-, PostgreSQL-, MongoDB-compatible products other than those above | no such server was started |
+| Amazon DynamoDB itself, Amazon OpenSearch, managed cloud databases | DynamoDB Local and self-hosted containers only |
+| The smoke script and the service scripts on Windows; launchd and systemd units | tests ran on Windows; the scripts were not executed |
+| Multi-replica Helm install with a shared database | one replica with the SQLite mapping was installed |
+
+The workflow runs only when it is started by hand (Actions > ci > Run
+workflow).
