@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -578,6 +579,44 @@ func (s *store) refsOf(ctx context.Context, table string, fn func(string) error)
 		}
 	}
 	return rows.Err()
+}
+
+// Namespaces lists namespaces recorded in meta and, with the shared layout,
+// those present in the contexts table.
+func (s *store) Namespaces(ctx context.Context) ([]string, error) {
+	ctx, cancel := backend.Timeout(ctx, s.cfg)
+	defer cancel()
+	seen := map[string]bool{}
+	nss, err := s.namespaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range nss {
+		seen[n] = true
+	}
+	if !s.cfg.PerNamespace {
+		rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT "+s.d.quote("ns")+" FROM "+s.t(s.shared.Contexts))
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				return nil, err
+			}
+			seen[n] = true
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for n := range seen {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 func (s *store) namespaces(ctx context.Context) ([]string, error) {

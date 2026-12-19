@@ -97,6 +97,8 @@ type Backend interface {
 	Delete(ctx context.Context, ns, id string) (bool, error)
 	// List returns heads in id order after the given id.
 	List(ctx context.Context, ns, after string, limit int) ([]model.Head, error)
+	// Namespaces lists the namespaces that hold or held contexts.
+	Namespaces(ctx context.Context) ([]string, error)
 	// Refs calls fn for every chunk address referenced by any context.
 	Refs(ctx context.Context, fn func(addr string) error) error
 	// RegisterNode records a node and its URL; Nodes lists them.

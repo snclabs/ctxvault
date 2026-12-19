@@ -412,6 +412,78 @@ func (v *Vault) chunk(ctx context.Context, node, addr string) ([]byte, error) {
 	return v.fetch(ctx, node, addr)
 }
 
+// ChunkFor returns a chunk of a context written by node: from the local
+// store, or fetched (and verified) from that node.
+func (v *Vault) ChunkFor(ctx context.Context, node, addr string) ([]byte, error) {
+	return v.chunk(ctx, node, addr)
+}
+
+// Namespaces lists the namespaces known to any mapping database.
+func (v *Vault) Namespaces(ctx context.Context) ([]string, error) {
+	seen := map[string]bool{}
+	var firstErr error
+	ok := false
+	for _, b := range v.backends {
+		nss, err := b.Namespaces(ctx)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", b.Name, err)
+			}
+			continue
+		}
+		ok = true
+		for _, n := range nss {
+			seen[n] = true
+		}
+	}
+	if !ok && firstErr != nil {
+		return nil, firstErr
+	}
+	out := make([]string, 0, len(seen))
+	for n := range seen {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// Adopt stores a manifest brought from elsewhere as a context of this node:
+// every chunk must already be in the local store; the node becomes this
+// one and the version moves above the one it had, so it replaces older
+// copies in shared databases and is superseded by newer ones.
+func (v *Vault) Adopt(ctx context.Context, m *model.Manifest) (map[string]string, error) {
+	if err := model.ValidNamespace(m.Namespace); err != nil {
+		return nil, err
+	}
+	if err := model.ValidID(m.ID); err != nil {
+		return nil, err
+	}
+	var off int64
+	addrs := make([]string, len(m.Refs))
+	sizes := make([]int64, len(m.Refs))
+	for i, r := range m.Refs {
+		if r.Offset != off || !v.store.Has(r.Address) {
+			return nil, fmt.Errorf("context %s/%s: chunk %d (%s) is missing or out of place", m.Namespace, m.ID, i, r.Address)
+		}
+		addrs[i], sizes[i] = r.Address, r.Size
+		off += r.Size
+	}
+	if off != m.Bytes || address.Root(addrs, sizes) != m.Root {
+		return nil, fmt.Errorf("context %s/%s: the chunk list does not match its root address", m.Namespace, m.ID)
+	}
+	c := *m
+	c.Node = v.opt.Node.ID
+	c.Chunks = len(c.Refs)
+	c.UpdatedMs = time.Now().UnixMilli()
+	floor := m.Version
+	v.verMu.Lock()
+	if v.lastVer < floor {
+		v.lastVer = floor
+	}
+	v.verMu.Unlock()
+	return v.writeMapping(ctx, &c)
+}
+
 // Chunk returns a chunk held by this node.
 func (v *Vault) Chunk(addr string) ([]byte, error) { return v.store.Get(addr) }
 

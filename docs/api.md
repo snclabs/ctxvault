@@ -72,6 +72,8 @@ answered).
 |---|---|---|
 | `GET /v1/backends` | admin | Each mapping database: reachable or not, and the names of its tables/keys |
 | `POST /v1/admin/gc?dry_run=true` | admin | Garbage collection; `dry_run=false` removes |
+| `GET /v1/admin/export?namespace=…` | admin | A bundle (`application/gzip`) of the namespaces given (all by default): chunks under their addresses and every context's address map |
+| `POST /v1/admin/import` | admin | Read a bundle: chunks verified against their addresses, contexts recorded as this node's (200, or 207 with `failed` entries) |
 | `GET /v1/nodes` | read | Registered nodes and their URLs |
 | `GET /v1/version` | none | Release, contract versions and driver versions |
 | `GET /metrics` | read | Prometheus text format |

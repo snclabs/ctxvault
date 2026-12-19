@@ -18,6 +18,10 @@ First release.
   shared or per-namespace layout, automatic creation, refusal of foreign
   objects and newer schemas; newest-version-wins writes.
 - Write policies `all`, `primary`, `any`; several databases at once.
+- Moving storage: `ctxvault export` / `import` and `/v1/admin/export`,
+  `/v1/admin/import` carry chunks and address maps in one verified bundle,
+  to another machine and another kind of mapping database; copying the data
+  directory moves a node as it is (the node id travels with it).
 - Network allow list (`server.access`): IP addresses, CIDR ranges and host
   names (re-resolved), trusted proxies for `X-Forwarded-For`, refusal at the
   connection when health checks are not exempt.

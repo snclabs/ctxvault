@@ -118,6 +118,15 @@ docker build --build-arg DRIVER_VERSIONS="postgres=v5.12.0" .
 시작할 때 없는 객체를 만들고, 같은 이름이라도 CtxVault가 만들지 않은 객체에는 쓰지
 않고 거부합니다.
 
+## 다른 기기로 쉽게 이전
+
+저장소는 파일 하나로 옮겨집니다. `ctxvault export --out vault.cvb`는 조각(주소별)과
+모든 컨텍스트의 주소 매핑을 한 파일에 담고, 다른 기기에서
+`ctxvault import --in vault.cvb`를 실행하면 조각마다 주소를 대조해 검증한 뒤 그
+기기의 DB에 기록합니다. DB 종류가 달라도 됩니다(PostgreSQL → Oracle, Redis →
+MongoDB). 같은 DB를 계속 쓴다면 데이터 폴더만 복사하면 되고, 노드 ID도 함께
+따라갑니다. 자세한 내용: [docs/operations.md](docs/operations.md#moving-to-another-machine)
+
 ## 지정한 호스트만 접근
 
 ```yaml

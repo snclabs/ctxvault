@@ -589,6 +589,33 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 	return heads, nil
 }
 
+func (s *store) Namespaces(ctx context.Context) ([]string, error) {
+	ctx, cancel := backend.Timeout(ctx, s.cfg)
+	defer cancel()
+	var out []string
+	var start av
+	for {
+		in := av{"TableName": s.shared.Meta, "FilterExpression": "begins_with(pk, :n)", "ExpressionAttributeValues": av{":n": S("ns#")}}
+		if start != nil {
+			in["ExclusiveStartKey"] = start
+		}
+		var res struct {
+			Items []map[string]av `json:"Items"`
+			Last  av              `json:"LastEvaluatedKey"`
+		}
+		if err := s.call(ctx, "Scan", in, &res); err != nil {
+			return nil, err
+		}
+		for _, it := range res.Items {
+			out = append(out, str(it, "ns"))
+		}
+		if res.Last == nil {
+			return out, nil
+		}
+		start = res.Last
+	}
+}
+
 func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 	tables := []string{s.shared.Contexts}
 	if s.cfg.PerNamespace {

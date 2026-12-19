@@ -12,7 +12,43 @@ Containers and Kubernetes: mount a persistent volume at `/var/lib/ctxvault`
 (the Helm chart's StatefulSet does). A restart keeps chunks, addresses and the
 node id; this is covered by `TestStoreReadRestartAndPeers`.
 
+## Moving to another machine
+
+Two ways, depending on whether the mapping database moves too.
+
+**Same mapping database, new machine: copy the data directory.** Stop the
+server, copy `storage.data_dir` (chunk files and `node.id`) to the new
+machine, start CtxVault there with the same mapping configuration. The node
+id travels with the directory, so every context it wrote is found where the
+mapping says; the node registers its new URL on start. Chunk files never
+change after they are written, so `rsync` while the server runs, followed by
+a final `rsync` after it stops, keeps the pause short.
+
+**Anything to anything: a bundle.** A bundle (`.cvb`, gzip-compressed tar)
+holds the chunks under their addresses and the address map of every context:
+
+```bash
+ctxvault export --out vault.cvb                     # through the API, admin token
+ctxvault export --out team.cvb --namespace team     # some namespaces only
+ctxvault export --config ctxvault.yaml --out vault.cvb   # server stopped: read files and database directly
+
+ctxvault import --in vault.cvb                      # on the new machine, through its API
+ctxvault import --config ctxvault.yaml --in vault.cvb    # or directly, before its server starts
+```
+
+On import every chunk is checked against its address, and every context
+against its root address, before its address map is recorded; a damaged
+bundle is refused (chunks it had already stored stay unreferenced and are
+removed by garbage collection). Contexts become contexts of the importing node, with the same
+addresses and a newer version, and are written to that node's mapping
+databases, which may be of another kind (export from PostgreSQL, import into
+Oracle). Importing the same bundle again adds no chunk. API:
+`GET /v1/admin/export?namespace=…`, `POST /v1/admin/import`.
+
 ## Backup and restore
+
+A bundle (see above) is also a complete backup of the selected namespaces in
+one file. For a backup of the whole node:
 
 1. Back up the mapping database with its usual tools.
 2. Copy `data_dir` (files are immutable once written; `rsync` or volume

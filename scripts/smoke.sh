@@ -70,5 +70,21 @@ check "$(cat "$WORK/ls.txt")" "smoke,smoke-copy" "listing"
 "$BIN" rm default smoke-copy >/dev/null
 CTXVAULT_TOKEN=$(cat "$WORK/vault/secrets/admin.token") "$BIN" gc >"$WORK/gc.json"
 check "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["removed"])' "$WORK/gc.json")" 0 "gc keeps chunks still used by another context"
+
+# Move to another machine: export through the API, import offline into a
+# second installation (its own data directory, mapping database and node).
+CTXVAULT_TOKEN=$(cat "$WORK/vault/secrets/admin.token") "$BIN" export --out "$WORK/move.cvb" >/dev/null
+stop
+"$BIN" init --dir "$WORK/vault2" >/dev/null
+sed "s/127.0.0.1:8080/127.0.0.1:$port/" "$WORK/vault2/ctxvault.yaml" >"$WORK/vault2/c.yaml"
+"$BIN" import --config "$WORK/vault2/c.yaml" --in "$WORK/move.cvb" >"$WORK/import.json"
+check "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["contexts"])' "$WORK/import.json")" 1 "offline import of the exported bundle"
+CFG=$WORK/vault2/c.yaml
+CTXVAULT_TOKEN=$(cat "$WORK/vault2/secrets/app.token")
+start
+"$BIN" get default smoke --out "$WORK/out3.md"
+check "$(cmp -s "$WORK/input.md" "$WORK/out3.md" && echo same)" same "bytes served by the new installation"
+"$BIN" manifest default smoke >"$WORK/m3.json"
+check "$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); b=json.load(open(sys.argv[2])); print(a["refs"]==b["refs"] and a["node"]!=b["node"])' "$WORK/m1.json" "$WORK/m3.json")" True "same addresses, now owned by the new node"
 stop
 echo "smoke: all checks passed"

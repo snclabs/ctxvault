@@ -394,6 +394,20 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 	return out, it.Close()
 }
 
+func (s *store) Namespaces(ctx context.Context) ([]string, error) {
+	ctx, cancel := backend.Timeout(ctx, s.cfg)
+	defer cancel()
+	it := s.sess.Query("SELECT k, v FROM " + s.t(s.shared.Meta)).WithContext(ctx).Iter()
+	var k, v string
+	var out []string
+	for it.Scan(&k, &v) {
+		if strings.HasPrefix(k, "ns:") {
+			out = append(out, v)
+		}
+	}
+	return out, it.Close()
+}
+
 func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 	tables := []string{s.shared.Contexts}
 	if s.cfg.PerNamespace {

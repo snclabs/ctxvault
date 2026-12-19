@@ -175,6 +175,11 @@ func runContract(t *testing.T, cfg backend.Config) {
 		t.Fatalf("namespaces are not separate: %s", ids(heads))
 	}
 
+	// Both namespaces are listed (an export relies on it).
+	if nss, err := b.Namespaces(ctx); err != nil || !strings.Contains(","+strings.Join(nss, ",")+",", ","+ns+",") || !strings.Contains(","+strings.Join(nss, ",")+",", ","+ns2+",") {
+		t.Fatalf("namespaces: %v %v", nss, err)
+	}
+
 	// Every referenced address is reported, across namespaces.
 	refs := map[string]bool{}
 	if err := b.Refs(ctx, func(a string) error { refs[a] = true; return nil }); err != nil {

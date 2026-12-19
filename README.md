@@ -122,6 +122,16 @@ suffix so they stay distinct. With `auto_create: true` (the default) missing
 objects are created at start; an object with the same name that CtxVault did
 not create is refused rather than written to.
 
+## Move it anywhere
+
+The storage moves with one file. `ctxvault export --out vault.cvb` packs the
+chunks under their addresses and the address map of every context;
+`ctxvault import --in vault.cvb` on another machine checks every chunk
+against its address and records the contexts in that machine's database,
+which can be of another kind (PostgreSQL to Oracle, Redis to MongoDB).
+Keeping the same database? Copy the data directory: the node id travels with
+it. See [docs/operations.md](docs/operations.md#moving-to-another-machine).
+
 ## Only the hosts you name
 
 ```yaml

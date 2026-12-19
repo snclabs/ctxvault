@@ -13,6 +13,8 @@
 //	GET    /v1/nodes                        registered nodes
 //	GET    /v1/backends                     databases, health and object names (admin)
 //	POST   /v1/admin/gc?dry_run=true        garbage-collect unreferenced chunks (admin)
+//	GET    /v1/admin/export?namespace=      bundle of contexts, chunks and address maps (admin)
+//	POST   /v1/admin/import                 read a bundle into this node (admin)
 //	GET    /v1/version                      build, contract versions and drivers
 //	GET    /healthz, /readyz, /metrics
 package api
@@ -33,6 +35,7 @@ import (
 	"github.com/snclabs/ctxvault/internal/access"
 	"github.com/snclabs/ctxvault/internal/address"
 	"github.com/snclabs/ctxvault/internal/backend"
+	"github.com/snclabs/ctxvault/internal/bundle"
 	"github.com/snclabs/ctxvault/internal/chunker"
 	"github.com/snclabs/ctxvault/internal/chunkstore"
 	"github.com/snclabs/ctxvault/internal/metrics"
@@ -117,6 +120,8 @@ func (s *Server) routes() {
 	h("GET /v1/nodes", RoleRead, s.nodes)
 	h("GET /v1/backends", RoleAdmin, s.backends)
 	h("POST /v1/admin/gc", RoleAdmin, s.gc)
+	h("GET /v1/admin/export", RoleAdmin, s.export)
+	h("POST /v1/admin/import", RoleAdmin, s.importBundle)
 	h("GET /v1/version", "", s.version)
 	h("GET /metrics", RoleRead, s.metrics)
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok\n") })
@@ -548,6 +553,42 @@ func (s *Server) gc(w http.ResponseWriter, r *http.Request, p *principal) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rep)
+}
+
+// export streams a bundle of the requested namespaces (all by default).
+// Large stores take longer than the usual write timeout, so it is lifted.
+func (s *Server) export(w http.ResponseWriter, r *http.Request, p *principal) {
+	http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	name := fmt.Sprintf("ctxvault-%s-%s.cvb", s.v.Node().ID, time.Now().UTC().Format("20060102-150405"))
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+	sum, err := bundle.Export(r.Context(), s.v, w, r.URL.Query()["namespace"])
+	if err != nil {
+		// Once bytes are sent the status cannot change; the bundle is then
+		// incomplete and an import refuses it (no summary, broken archive).
+		s.log.Error("export failed", "error", err)
+		return
+	}
+	s.log.Info("export", "namespaces", sum.Namespaces, "contexts", sum.Contexts, "chunks", sum.Chunks, "bytes", sum.ChunkBytes, "token", p.name)
+}
+
+// importBundle reads a bundle from the request body. The body size limit
+// for contexts does not apply: a bundle holds a whole store.
+func (s *Server) importBundle(w http.ResponseWriter, r *http.Request, p *principal) {
+	rc := http.NewResponseController(w)
+	rc.SetReadDeadline(time.Time{})
+	rc.SetWriteDeadline(time.Time{})
+	rep, err := bundle.Import(r.Context(), s.v, r.Body)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": apiError{Code: "import_failed", Message: err.Error()}, "report": rep})
+		return
+	}
+	s.log.Info("import", "contexts", rep.Contexts, "chunks", rep.Chunks, "new_chunks", rep.NewChunks, "failed", len(rep.Failed), "token", p.name)
+	status := http.StatusOK
+	if len(rep.Failed) > 0 {
+		status = http.StatusMultiStatus
+	}
+	writeJSON(w, status, rep)
 }
 
 func (s *Server) version(w http.ResponseWriter, r *http.Request, p *principal) {

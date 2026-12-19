@@ -27,6 +27,7 @@ import (
 
 	"github.com/snclabs/ctxvault/internal/app"
 	"github.com/snclabs/ctxvault/internal/backend"
+	"github.com/snclabs/ctxvault/internal/bundle"
 	"github.com/snclabs/ctxvault/internal/chunker"
 	"github.com/snclabs/ctxvault/internal/config"
 	"github.com/snclabs/ctxvault/internal/version"
@@ -57,6 +58,11 @@ Client (flags or CTXVAULT_URL, CTXVAULT_TOKEN, CTXVAULT_CA_FILE):
   ctxvault backends
   ctxvault gc       [--apply]
 
+Moving to another machine (admin token; or --config FILE to work on the
+files and databases directly while the server is stopped):
+  ctxvault export   --out FILE.cvb [--namespace NS]...   chunks + address maps in one file
+  ctxvault import   --in FILE.cvb                        verify chunks, record maps on this node
+
 The configuration file defaults to $CTXVAULT_CONFIG or ./ctxvault.yaml.
 `
 
@@ -84,6 +90,8 @@ func main() {
 		err = health(args)
 	case "version", "--version", "-v":
 		fmt.Println("ctxvault " + version.String())
+	case "export", "import":
+		err = transfer(cmd, args)
 	case "put", "get", "manifest", "ls", "rm", "backends", "gc":
 		err = client(cmd, args)
 	case "help", "-h", "--help":
@@ -601,6 +609,109 @@ func client(cmd string, args []string) error {
 	}
 	_, err = io.Copy(os.Stdout, resp.Body)
 	return err
+}
+
+// transfer exports or imports a bundle, through the server or, with
+// --config, directly on the chunk store and the mapping databases.
+func transfer(cmd string, args []string) error {
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	var cf clientFlags
+	cf.register(fs)
+	cfgPath := fs.String("config", "", "work directly on this configuration's store and databases (server stopped)")
+	out := fs.String("out", "", "export: bundle file to write")
+	in := fs.String("in", "", "import: bundle file to read")
+	var nss multi
+	fs.Var(&nss, "namespace", "export: only this namespace (repeatable)")
+	fs.Parse(args)
+	if cmd == "export" && *out == "" || cmd == "import" && *in == "" {
+		return fmt.Errorf("usage: ctxvault export --out FILE.cvb [--namespace NS]... | ctxvault import --in FILE.cvb")
+	}
+	if *cfgPath != "" {
+		c, err := loadChecked(*cfgPath)
+		if err != nil {
+			return err
+		}
+		ctx := context.Background()
+		v, closeFn, err := app.OpenVault(ctx, c, app.Logger(c))
+		if err != nil {
+			return err
+		}
+		defer closeFn()
+		if cmd == "export" {
+			f, err := os.Create(*out)
+			if err != nil {
+				return err
+			}
+			sum, err := bundle.Export(ctx, v, f, nss)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				os.Remove(*out)
+				return err
+			}
+			return printJSON(sum)
+		}
+		f, err := os.Open(*in)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		rep, err := bundle.Import(ctx, v, f)
+		if err != nil {
+			return err
+		}
+		return printJSON(rep)
+	}
+	if cmd == "export" {
+		q := url.Values{}
+		for _, n := range nss {
+			q.Add("namespace", n)
+		}
+		resp, err := cf.do(http.MethodGet, "/v1/admin/export?"+q.Encode(), nil, "")
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return replyError(resp)
+		}
+		f, err := os.Create(*out)
+		if err != nil {
+			return err
+		}
+		n, err := io.Copy(f, resp.Body)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(*out)
+			return err
+		}
+		fmt.Printf("wrote %s (%d bytes)\n", *out, n)
+		return nil
+	}
+	f, err := os.Open(*in)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	resp, err := cf.do(http.MethodPost, "/v1/admin/import", f, "application/gzip")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode != http.StatusMultiStatus {
+		return replyError(resp)
+	}
+	_, err = io.Copy(os.Stdout, resp.Body)
+	return err
+}
+
+func printJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
 }
 
 func replyError(resp *http.Response) error {

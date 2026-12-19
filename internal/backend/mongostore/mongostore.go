@@ -350,6 +350,26 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 	return out, cur.Err()
 }
 
+func (s *store) Namespaces(ctx context.Context) ([]string, error) {
+	ctx, cancel := backend.Timeout(ctx, s.cfg)
+	defer cancel()
+	cur, err := s.db.Collection(s.shared.Meta).Find(ctx, bson.D{{Key: "_id", Value: bson.D{{Key: "$regex", Value: "^ns:"}}}})
+	if err != nil {
+		return nil, err
+	}
+	defer cur.Close(ctx)
+	var out []string
+	for cur.Next(ctx) {
+		var d struct {
+			NS string `bson:"ns"`
+		}
+		if cur.Decode(&d) == nil && d.NS != "" {
+			out = append(out, d.NS)
+		}
+	}
+	return out, cur.Err()
+}
+
 func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 	var colls []string
 	if s.cfg.PerNamespace {

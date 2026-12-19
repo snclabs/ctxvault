@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -399,6 +400,14 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 		}
 	}
 	return out, nil
+}
+
+func (s *store) Namespaces(ctx context.Context) ([]string, error) {
+	ctx, cancel := backend.Timeout(ctx, s.cfg)
+	defer cancel()
+	nss, err := s.c.SMembers(ctx, s.shared.Meta+":namespaces").Result()
+	sort.Strings(nss)
+	return nss, err
 }
 
 func (s *store) Refs(ctx context.Context, fn func(string) error) error {

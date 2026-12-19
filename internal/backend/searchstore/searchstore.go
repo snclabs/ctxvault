@@ -419,6 +419,21 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 	return out, nil
 }
 
+func (s *store) Namespaces(ctx context.Context) ([]string, error) {
+	ctx, cancel := backend.Timeout(ctx, s.cfg)
+	defer cancel()
+	var res searchResult
+	q := map[string]any{"size": 10000, "query": map[string]any{"term": map[string]any{"kind": "ns"}}}
+	if err := s.do(ctx, http.MethodPost, "/"+s.shared.Meta+"/_search?ignore_unavailable=true", q, &res); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, h := range res.Hits.Hits {
+		out = append(out, h.Source.NS)
+	}
+	return out, nil
+}
+
 func (s *store) Refs(ctx context.Context, fn func(string) error) error {
 	indexes := []string{s.shared.Contexts}
 	if s.cfg.PerNamespace {

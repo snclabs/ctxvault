@@ -16,8 +16,9 @@ claimed about it.
 | HTTP API end to end: auth roles, range, ETag, dedup, listing, restart (same node id, chunks, addresses, bytes), second node fetching and replicating chunks, delete, GC keeping shared chunks | PASS | test-databases.log |
 | HTTP and HTTPS together, redirect, readiness, metrics; size and chunk limits | PASS | test-databases.log |
 | Network allow list: IPs, CIDR, IPv6, host names (re-resolved, kept on DNS failure), trusted proxies, forged X-Forwarded-For ignored, refusal at the connection | PASS | test-databases.log |
+| Moving storage: bundle export, import into a node with another mapping database (PostgreSQL 18 in the database run, SQLite otherwise), same addresses and bytes, tampered bundle refused, re-import adds no chunk, offline export, data directory copied to a new location keeps the node id | PASS | test-databases.log |
 | Every test under the race detector, with the real databases | PASS | race.log |
-| Real binary: init, serve, CLI put/get/ls/rm/gc, process restart keeps node id, 48 chunk files, addresses and bytes | PASS | smoke-linux.log |
+| Real binary: init, serve, CLI put/get/ls/rm/gc, process restart keeps node id, 48 chunk files, addresses and bytes; CLI export through the API and offline import into a second installation | PASS | smoke-linux.log |
 | Cross-builds: linux, darwin, windows × amd64, arm64 (no C compiler) | PASS | cross-build.log |
 | Build without drivers (tags), refusal of a left-out kind | PASS | — |
 | Driver version change (`scripts/drivers.sh set`), `driver_version` refusal | PASS | — |

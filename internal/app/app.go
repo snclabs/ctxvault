@@ -178,6 +178,33 @@ func TLSConfig(c *config.Config) (*tls.Config, error) {
 	return t, nil
 }
 
+// OpenVault opens the chunk store and the mapping databases of a checked
+// configuration without serving HTTP, for offline export and import. The
+// returned function closes the databases.
+func OpenVault(ctx context.Context, c *config.Config, log *slog.Logger) (*vault.Vault, func(), error) {
+	store, err := chunkstore.Open(c.Path(c.Storage.DataDir), chunkstore.Options{MaxBytes: int64(c.Storage.MaxBytes), Compression: c.Storage.Compression, Sync: c.Storage.Sync})
+	if err != nil {
+		return nil, nil, err
+	}
+	nodeID, err := c.NodeID()
+	if err != nil {
+		return nil, nil, err
+	}
+	backends, err := OpenBackends(ctx, c, log, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	chunking, _ := c.ChunkOptions()
+	v := vault.New(store, backends, vault.Options{Node: model.Node{ID: nodeID, URL: c.AdvertiseURL()}, Chunking: chunking,
+		MaxChunks: c.Limits.MaxChunks, WritePolicy: c.Mapping.WritePolicy, PeerToken: c.Peers.Value, PeerTimeout: c.Peers.Timeout.D(),
+		ReplicateOnRead: c.Peers.ReplicateOnRead, GCGrace: c.GC.Grace.D(), Logger: log})
+	return v, func() {
+		for _, b := range backends {
+			b.Close()
+		}
+	}, nil
+}
+
 // Server is a running CtxVault.
 type Server struct {
 	Vault    *vault.Vault
