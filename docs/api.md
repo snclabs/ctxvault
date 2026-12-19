@@ -76,6 +76,13 @@ POST /v1/lookup
                   "matched": ["cv1_…"], "content": "…the whole context…", …}, …]}
 ```
 
+A context given as the query (`?from=content`) and `…/related` also match
+on **sentences**: each text context carries a fingerprint per sentence, so
+one shared sentence relates two contexts even when no paragraph is the same.
+A match then has `matched_sentences` (how many) and, with content,
+`shared_sentences` (the sentences themselves, up to 20); `matched` may be
+empty.
+
 One shared address is enough for a context to match, and every matching
 context is returned (no paging, no limit). **The result is the contexts
 themselves**: each match carries its bytes as `content` (text) or
@@ -101,7 +108,8 @@ cost grows with their number; limit the namespaces where you can.
 | `GET /v1/backends` | admin | Each mapping database: reachable or not, and the names of its tables/keys |
 | `POST /v1/admin/gc?dry_run=true` | admin | Garbage collection; `dry_run=false` removes |
 | `GET /v1/admin/export?namespace=…` | admin | A bundle (`application/gzip`) of the namespaces given (all by default): chunks under their addresses and every context's address map |
-| `POST /v1/admin/import` | admin | Read a bundle: chunks verified against their addresses, contexts recorded as this node's (200, or 207 with `failed` entries) |
+| `POST /v1/admin/import` | admin | Read a bundle: chunks verified against their addresses, contexts recorded as this node's (200, or 207 with `failed` entries). Addresses made without a key or under a previous key are converted to this node's (`converted`) |
+| `POST /v1/admin/readdress?dry_run=true&namespace=…` | admin | Remake the addresses and sentence marks of contexts stored without the current address key; `dry_run=false` rewrites |
 | `GET /v1/nodes` | read | Registered nodes and their URLs |
 | `GET /v1/version` | none | Release, contract versions and driver versions |
 | `GET /metrics` | read | Prometheus text format |

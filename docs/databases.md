@@ -6,8 +6,9 @@ content type, strategy, node, labels, times) and the **chunk map** — the
 whole ordered address list combined into one value. Chunk bytes are never
 written to a database.
 
-The chunk map holds, for each chunk in order, its SHA-256 digest and its size
-(offsets are the running sum). Text columns get `cvm1:` followed by the
+The chunk map holds, for each chunk in order, its digest and its size
+(offsets are the running sum), followed for text contexts by the sentence
+marks: 8 bytes per sentence, used to relate contexts that share a sentence. Text columns get `cvm1:` followed by the
 binary form in base64url; DynamoDB and Elasticsearch/OpenSearch store the
 binary form. 10,000 chunks take about 360 KB binary or 480 KB as text;
 the default limit of 50,000 chunks about 2.4 MB as text.
@@ -80,8 +81,10 @@ for listing), `ctxvault_meta`, `ctxvault_nodes`. DSN
 
 Tables `ctxvault_contexts` (`pk`, `sk`) and `ctxvault_meta` (`pk`), created
 with on-demand capacity. One item per context, with `map` as a binary
-attribute; an item holds up to about 10,000 chunks (400 KB item limit) — a
-larger context is refused with a message to raise the chunk size.
+attribute. DynamoDB items are limited to 400 KB (a map of about 10,000
+chunks); a larger map continues in further items (`sk` `#map#<version>#<n>`),
+written before the head item points at them and removed when a newer
+version replaces them.
 DSN `dynamodb://aws?region=eu-west-1` (AWS) or
 `dynamodb://key:secret@localhost:8000?region=local&tls=false` (DynamoDB
 Local). Credentials: the DSN or `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,

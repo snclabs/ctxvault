@@ -135,8 +135,11 @@ ctxvault lookup --address cv1_7f3k… --address cv1_m9ad…   # by addresses
 ```
 
 Text is split one paragraph per chunk, so the same paragraph has the same
-address wherever it appears, whatever surrounds it; that is what links
-related contexts.
+address wherever it appears, whatever surrounds it. Each context also
+carries a fingerprint per sentence (a *sentence mark*) in its address map, so
+**one shared sentence is enough**: the result says which sentences are
+shared. `lookup.cache_ttl` serves lookups from memory when there are many
+contexts (20,000 in about 10 ms).
 
 `POST /v1/lookup` returns **every** context whose address map contains at
 least one of the queried addresses — one shared address is enough — as the
@@ -182,7 +185,9 @@ an address is an HMAC-SHA256 of the chunk under that key (`cvk_…`) instead of
 a plain SHA-256 (`cv1_…`). Whoever reads the external database cannot
 reproduce an address, so cannot confirm a guess about a paragraph by hashing
 it. Every node that shares contexts (and every bundle import) needs the same
-key; set it before the first context is stored.
+key. It can be introduced or changed later: `ctxvault readdress --apply`
+remakes the addresses of existing contexts, and imports convert bundles made
+under a key listed in `storage.previous_address_keys`.
 
 ## Limits and safety
 

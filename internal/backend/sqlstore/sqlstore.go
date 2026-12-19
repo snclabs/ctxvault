@@ -184,7 +184,8 @@ func (s *store) metaDDL(t string) string {
 }
 
 func (s *store) nodesDDL(t string) string {
-	return fmt.Sprintf("CREATE TABLE %s (%s %s NOT NULL, %s %s NOT NULL, %s %s NOT NULL, PRIMARY KEY (%s))%s",
+	// url is nullable: Oracle stores an empty string as NULL.
+	return fmt.Sprintf("CREATE TABLE %s (%s %s NOT NULL, %s %s, %s %s NOT NULL, PRIMARY KEY (%s))%s",
 		s.t(t), s.d.quote("node_id"), s.d.varchar(wNode), s.d.quote("url"), s.d.varchar(wURL),
 		s.d.quote("updated_ms"), s.d.bigint, s.d.quote("node_id"), s.d.tableSuffix)
 }
@@ -502,8 +503,15 @@ func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()
 	q := s.d.quote
-	query := s.d.limit("SELECT "+s.cols(headCols)+" FROM "+s.t(l.Contexts)+" WHERE "+q("ns")+" = "+s.d.ph(1)+" AND "+q("ctx_id")+" > "+s.d.ph(2)+" ORDER BY "+q("ctx_id"), limit)
-	rows, err := s.db.QueryContext(ctx, query, ns, after)
+	// No "ctx_id > ''" for the first page: Oracle treats an empty string as
+	// NULL, and a comparison with NULL matches no row.
+	where, args := " WHERE "+q("ns")+" = "+s.d.ph(1), []any{ns}
+	if after != "" {
+		where += " AND " + q("ctx_id") + " > " + s.d.ph(2)
+		args = append(args, after)
+	}
+	query := s.d.limit("SELECT "+s.cols(headCols)+" FROM "+s.t(l.Contexts)+where+" ORDER BY "+q("ctx_id"), limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -634,14 +642,14 @@ func (s *store) RegisterNode(ctx context.Context, n model.Node) error {
 	defer cancel()
 	q := s.d.quote
 	t := s.t(s.shared.Nodes)
-	res, err := s.db.ExecContext(ctx, "UPDATE "+t+" SET "+q("url")+" = "+s.d.ph(1)+", "+q("updated_ms")+" = "+s.d.ph(2)+" WHERE "+q("node_id")+" = "+s.d.ph(3), n.URL, n.UpdatedMs, n.ID)
+	res, err := s.db.ExecContext(ctx, "UPDATE "+t+" SET "+q("url")+" = "+s.d.ph(1)+", "+q("updated_ms")+" = "+s.d.ph(2)+" WHERE "+q("node_id")+" = "+s.d.ph(3), nullable(n.URL), n.UpdatedMs, n.ID)
 	if err != nil {
 		return err
 	}
 	if k, _ := res.RowsAffected(); k > 0 {
 		return nil
 	}
-	_, err = s.db.ExecContext(ctx, "INSERT INTO "+t+" ("+s.cols([]string{"node_id", "url", "updated_ms"})+") VALUES ("+s.ph(0, 3)+")", n.ID, n.URL, n.UpdatedMs)
+	_, err = s.db.ExecContext(ctx, "INSERT INTO "+t+" ("+s.cols([]string{"node_id", "url", "updated_ms"})+") VALUES ("+s.ph(0, 3)+")", n.ID, nullable(n.URL), n.UpdatedMs)
 	if err != nil && s.d.duplicate(err) {
 		return nil
 	}
@@ -659,9 +667,11 @@ func (s *store) Nodes(ctx context.Context) ([]model.Node, error) {
 	var out []model.Node
 	for rows.Next() {
 		var n model.Node
-		if err := rows.Scan(&n.ID, &n.URL, &n.UpdatedMs); err != nil {
+		var u sql.NullString
+		if err := rows.Scan(&n.ID, &u, &n.UpdatedMs); err != nil {
 			return nil, err
 		}
+		n.URL = u.String
 		out = append(out, n)
 	}
 	return out, rows.Err()

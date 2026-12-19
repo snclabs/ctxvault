@@ -23,7 +23,8 @@ func TestShippedConfigurations(t *testing.T) {
 		}
 		for _, fd := range c.Check(KindOK) {
 			m := fd.String()
-			if strings.Contains(m, "no such file") || strings.Contains(m, "environment variable") || strings.Contains(m, "no token is configured") || strings.Contains(m, "set dsn") {
+			// Missing secret files: the wording differs by operating system.
+			if strings.Contains(m, "no such file") || strings.Contains(m, "cannot find the") || strings.Contains(m, "environment variable") || strings.Contains(m, "no token is configured") || strings.Contains(m, "set dsn") {
 				continue
 			}
 			t.Errorf("%s: %s", filepath.Base(f), m)

@@ -13,6 +13,16 @@ their own version numbers (`GET /v1/version`).
   row, document, hash, item or index document. SQL no longer keeps a table of
   chunk rows; DynamoDB no longer splits the list over several items; Redis
   keeps one hash per context.
+- Sentence marks: a fingerprint per sentence travels in each text context's
+  address map, so one shared sentence relates two contexts; results carry
+  `matched_sentences` and `shared_sentences`.
+- The address key can be introduced or changed after data exists
+  (`storage.previous_address_keys`, `ctxvault readdress`,
+  `POST /v1/admin/readdress`); bundle imports convert addresses.
+- DynamoDB holds maps larger than one item (50,000 chunks) in continuation
+  items. Cassandra no longer batches the large row (servers refuse batches
+  over 50 KB). Search engines refresh namespace documents at once.
+- `lookup.cache_ttl`: lookups from memory (20,000 contexts in about 10 ms).
 - Keyed addresses (`storage.address_key`, `cvk_…`): HMAC-SHA256 under a
   secret key, so addresses in a mapping database cannot confirm a guessed
   chunk. Plain addresses stay readable; nodes and bundle imports need the

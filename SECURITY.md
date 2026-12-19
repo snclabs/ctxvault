@@ -24,8 +24,10 @@ Report vulnerabilities privately through GitHub's "Report a vulnerability"
   locally or fetched from another node.
 - **Addresses that do not reveal content**: with `storage.address_key`,
   addresses are HMAC-SHA256 under a secret key, so the addresses in a mapping
-  database cannot be used to confirm a guessed chunk. Without a key they are
-  plain SHA-256, which a short, guessable paragraph can be matched against.
+  database cannot be used to confirm a guessed chunk. Sentence marks are
+  keyed the same way. Without a key they are plain SHA-256, which a short,
+  guessable paragraph or sentence can be matched against. The key can be
+  introduced or rotated later (`ctxvault readdress`).
 - **Isolation of database objects**: CtxVault refuses tables, collections,
   indexes or keys that it did not create, and databases written by a newer
   schema.

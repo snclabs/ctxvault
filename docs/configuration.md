@@ -44,13 +44,19 @@ environment variable) or `*_file` (a file, relative to the configuration).
 | `storage.max_bytes` | 0 (no limit) | Disk quota for chunks; a full store answers 507 |
 | `storage.compression` | `auto` | `auto` keeps deflate when it saves ≥ 1/8; `none`; `deflate` |
 | `storage.sync` | `true` | fsync files and directories |
+| `storage.address_key` / `_env` / `_file` | — | Keyed addresses and marks (HMAC-SHA256). 32+ characters; the same on every node that shares contexts |
+| `storage.previous_address_keys` / `previous_address_key_files` | `[]` | Earlier keys: chunks addressed with them stay readable, so the key can be changed (`ctxvault readdress`) and bundles made under them can be imported |
 | `chunking.strategy` | `auto` | `auto` (paragraph for text, cdc for other bytes), `paragraph`, `text`, `cdc`, `fixed`. With `paragraph` each paragraph's text is a chunk and the whitespace between paragraphs another (shared by all contexts, stored once), so a context has about twice as many chunk entries as paragraphs; mind `limits.max_chunks` |
 | `chunking.min` / `target` / `max` | per strategy | paragraph: one chunk per paragraph, paragraphs over 16 KiB split near 4 KiB; text 512 B / 4 KiB / 16 KiB; cdc 2 / 8 / 64 KiB; fixed 8 KiB |
 | `chunking.allow_client_override` | `true` | Clients may pass `strategy`, `min`, `target`, `max` |
+| `chunking.sentence_marks` | `true` | Store a 64-bit fingerprint per sentence with each text context (in its address map), so contexts that share one sentence are related |
+| `chunking.mark_min_chars` | 12 | Sentences shorter than this get no mark (greetings and the like would relate everything) |
 | `limits.max_body_bytes` | 64MiB | Largest context |
 | `limits.max_chunks` | 50000 | Most chunks in one context. 50,000 chunks make a 2.4 MB address map, which every kind holds except DynamoDB (about 10,800 per item; a larger context is refused there with a message) |
 | `limits.max_concurrent_requests` | 256 | More wait up to 2 s, then 503 |
 | `limits.max_list` | 1000 | Largest list page |
+| `limits.max_marks` | 20000 | Most sentence marks kept per context (160 KB); a context with more sentences keeps the smallest marks, a sample that still relates contexts sharing many sentences. 0 = no limit |
+| `lookup.cache_ttl` | 0 (off) | Keep the address maps read for lookups in memory this long, never on disk. This node's own writes and deletes update them at once; other nodes' writes appear when it expires |
 | `mapping.write_policy` | `all` | `all`, `primary` (first database), `any` |
 | `mapping.startup_wait` | 60s | Keep retrying unreachable databases at start |
 | `mapping.backends[]` | — | See below |

@@ -55,6 +55,26 @@ databases, which may be of another kind (export from PostgreSQL, import into
 Oracle). Importing the same bundle again adds no chunk. API:
 `GET /v1/admin/export?namespace=…`, `POST /v1/admin/import`.
 
+## Introducing or changing the address key
+
+Keyed addresses can be turned on, or the key changed, after data exists.
+
+1. Set the new key as `storage.address_key`. When replacing a key, list the
+   old one in `storage.previous_address_keys` (or `previous_address_key_files`).
+   Restart. Everything stays readable: plain addresses always verify, and
+   addresses under a previous key verify with that key.
+2. `ctxvault readdress` shows how many contexts need it;
+   `ctxvault readdress --apply` stores each chunk again under its new
+   address, recomputes the sentence marks, and writes each context's map
+   with a new version. With several nodes, run it on one node that can reach
+   the others; it becomes the node of the rewritten contexts.
+3. Run garbage collection (`ctxvault gc --apply`, after `gc.grace`): the
+   chunks under the old addresses are unreferenced now and are removed.
+4. Remove the old key from `previous_address_keys`.
+
+A bundle made under another key imports the same way: list the source key as
+a previous key on the target and the import converts the addresses.
+
 ## Backup and restore
 
 A bundle (see above) is also a complete backup of the selected namespaces in
