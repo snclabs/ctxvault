@@ -40,7 +40,7 @@ environment variable) or `*_file` (a file, relative to the configuration).
 | `server.shutdown_timeout` | 30s | Requests in progress may finish within this |
 | `auth.required` | `true` | Off only for closed test setups |
 | `auth.tokens[]` | — | `name`, `role` (read, write, admin), `token` / `token_env` / `token_file`; 16+ characters |
-| `storage.data_dir` | `data` | Chunk files. **Keep it on persistent storage** |
+| `storage.data_dir` | `data` | Chunk files named by their addresses, nothing else. **Keep it on persistent storage.** A SQLite mapping file may not be inside it |
 | `storage.max_bytes` | 0 (no limit) | Disk quota for chunks; a full store answers 507 |
 | `storage.compression` | `auto` | `auto` keeps deflate when it saves ≥ 1/8; `none`; `deflate` |
 | `storage.sync` | `true` | fsync files and directories |

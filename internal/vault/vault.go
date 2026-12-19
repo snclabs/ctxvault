@@ -201,24 +201,7 @@ func (v *Vault) Put(ctx context.Context, req PutRequest) (*PutResult, error) {
 	if v.opt.MaxContextBytes > 0 && int64(len(req.Data)) > v.opt.MaxContextBytes {
 		return nil, ErrTooLarge
 	}
-	opt := v.opt.Chunking
-	if req.Chunking.Strategy != "" {
-		opt.Strategy = req.Chunking.Strategy
-		if opt.Strategy != v.opt.Chunking.Strategy {
-			opt.Min, opt.Target, opt.Max = 0, 0, 0 // the defaults of the requested strategy
-		}
-	}
-	if req.Chunking.Min > 0 {
-		opt.Min = req.Chunking.Min
-	}
-	if req.Chunking.Target > 0 {
-		opt.Target = req.Chunking.Target
-	}
-	if req.Chunking.Max > 0 {
-		opt.Max = req.Chunking.Max
-	}
-	opt.Strategy = chunker.Resolve(opt.Strategy, req.ContentType, req.Data)
-	opt, err := opt.Normalize()
+	opt, err := v.chunking(req.Chunking, req.ContentType, req.Data)
 	if err != nil {
 		return nil, err
 	}
@@ -259,6 +242,134 @@ func (v *Vault) Put(ctx context.Context, req PutRequest) (*PutResult, error) {
 		return &PutResult{Manifest: m, NewChunks: newChunks, Backends: results}, err
 	}
 	return &PutResult{Manifest: m, NewChunks: newChunks, Backends: results}, nil
+}
+
+// chunking merges requested options over the configured ones and resolves
+// "auto" for the data.
+func (v *Vault) chunking(req chunker.Options, contentType string, data []byte) (chunker.Options, error) {
+	opt := v.opt.Chunking
+	if req.Strategy != "" {
+		opt.Strategy = req.Strategy
+		if opt.Strategy != v.opt.Chunking.Strategy {
+			opt.Min, opt.Target, opt.Max = 0, 0, 0 // the defaults of the requested strategy
+		}
+	}
+	if req.Min > 0 {
+		opt.Min = req.Min
+	}
+	if req.Target > 0 {
+		opt.Target = req.Target
+	}
+	if req.Max > 0 {
+		opt.Max = req.Max
+	}
+	opt.Strategy = chunker.Resolve(opt.Strategy, contentType, data)
+	return opt.Normalize()
+}
+
+// AddressesOf returns the chunk addresses data would get if it were stored
+// with these options, in order and without repeats. Nothing is stored.
+func (v *Vault) AddressesOf(data []byte, contentType string, req chunker.Options) ([]string, error) {
+	opt, err := v.chunking(req, contentType, data)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var out []string
+	prev := 0
+	for _, end := range chunker.Split(data, opt) {
+		a := address.Of(data[prev:end])
+		if !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+		prev = end
+	}
+	return out, nil
+}
+
+// Match is a context that shares at least one address with a lookup.
+type Match struct {
+	model.Head
+	Matched []string         `json:"matched"`
+	Refs    []model.ChunkRef `json:"refs,omitempty"`
+}
+
+// LookupResult lists every matching context.
+type LookupResult struct {
+	Queried int     `json:"queried"`
+	Scanned int     `json:"scanned"`
+	Matches []Match `json:"matches"`
+}
+
+// Lookup returns every context, in the given namespaces (all when none),
+// whose address map contains at least one of addrs: one shared address is
+// enough, and every such context is returned. Matched lists the shared
+// addresses in the order they appear in the context.
+func (v *Vault) Lookup(ctx context.Context, addrs []string, namespaces []string, withRefs bool) (*LookupResult, error) {
+	want := map[string]bool{}
+	for _, a := range addrs {
+		if !address.Valid(a) {
+			return nil, fmt.Errorf("address %q: not a chunk address", a)
+		}
+		want[a] = true
+	}
+	res := &LookupResult{Queried: len(want), Matches: []Match{}}
+	if len(want) == 0 {
+		return res, nil
+	}
+	if len(namespaces) == 0 {
+		nss, err := v.Namespaces(ctx)
+		if err != nil {
+			return nil, err
+		}
+		namespaces = nss
+	}
+	sort.Strings(namespaces)
+	for _, ns := range namespaces {
+		if err := model.ValidNamespace(ns); err != nil {
+			return nil, err
+		}
+		after := ""
+		for {
+			heads, _, err := v.List(ctx, ns, after, 500)
+			if err != nil {
+				return nil, err
+			}
+			for _, h := range heads {
+				m, _, err := v.Manifest(ctx, ns, h.ID)
+				if errors.Is(err, model.ErrNotFound) {
+					continue // deleted meanwhile
+				}
+				if err != nil {
+					return nil, err
+				}
+				res.Scanned++
+				var matched []string
+				seen := map[string]bool{}
+				for _, r := range m.Refs {
+					if want[r.Address] && !seen[r.Address] {
+						seen[r.Address] = true
+						matched = append(matched, r.Address)
+					}
+				}
+				if len(matched) == 0 {
+					continue
+				}
+				mt := Match{Head: m.Head, Matched: matched}
+				if withRefs {
+					mt.Refs = m.Refs
+				}
+				res.Matches = append(res.Matches, mt)
+			}
+			if len(heads) < 500 {
+				break
+			}
+			after = heads[len(heads)-1].ID
+		}
+	}
+	v.m.Inc("ctxvault_lookups_total", "Overlap lookups by address.", 1)
+	return res, nil
 }
 
 // writeMapping writes m to the databases under the write policy. A

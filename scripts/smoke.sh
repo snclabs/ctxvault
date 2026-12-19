@@ -67,6 +67,11 @@ check "$(cmp -s "$WORK/input.md" "$WORK/out2.md" && echo same)" same "bytes unch
 check "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["new_chunks"])' "$WORK/put2.json")" 0 "a second copy adds no chunk"
 "$BIN" ls default | python3 -c 'import json,sys; print(",".join(c["id"] for c in json.load(sys.stdin)["contexts"]))' >"$WORK/ls.txt"
 check "$(cat "$WORK/ls.txt")" "smoke,smoke-copy" "listing"
+"$BIN" lookup --file "$WORK/input.md" >"$WORK/lookup.json"
+check "$(python3 -c 'import json,sys; print(",".join(sorted(m["id"] for m in json.load(open(sys.argv[1]))["matches"])))' "$WORK/lookup.json")" "smoke,smoke-copy" "lookup by content finds every context sharing an address"
+first=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["refs"][7]["address"])' "$WORK/m1.json")
+"$BIN" lookup --address "$first" --namespace default >"$WORK/lookup2.json"
+check "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["count"])' "$WORK/lookup2.json")" 2 "lookup by one address"
 "$BIN" rm default smoke-copy >/dev/null
 CTXVAULT_TOKEN=$(cat "$WORK/vault/secrets/admin.token") "$BIN" gc >"$WORK/gc.json"
 check "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["removed"])' "$WORK/gc.json")" 0 "gc keeps chunks still used by another context"

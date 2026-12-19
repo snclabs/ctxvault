@@ -55,6 +55,9 @@ Client (flags or CTXVAULT_URL, CTXVAULT_TOKEN, CTXVAULT_CA_FILE):
   ctxvault manifest NS ID
   ctxvault ls       NS [--after ID] [--limit N]
   ctxvault rm       NS ID
+  ctxvault lookup   [--address A]... [--file F] [--namespace NS]... [--refs]
+                    every context sharing at least one address with A... (or
+                    with F, split the way it would be stored)
   ctxvault backends
   ctxvault gc       [--apply]
 
@@ -92,7 +95,7 @@ func main() {
 		fmt.Println("ctxvault " + version.String())
 	case "export", "import":
 		err = transfer(cmd, args)
-	case "put", "get", "manifest", "ls", "rm", "backends", "gc":
+	case "put", "get", "manifest", "ls", "rm", "backends", "gc", "lookup":
 		err = client(cmd, args)
 	case "help", "-h", "--help":
 		fmt.Print(usage)
@@ -270,7 +273,7 @@ func chunkCmd(args []string) error {
 // ---- init ----------------------------------------------------------------
 
 var sampleDSN = map[string]string{
-	"sqlite":        "data/mapping.db",
+	"sqlite":        "mapping/mapping.db", // outside data_dir: the chunk store holds only chunks
 	"postgres":      "postgres://ctxvault:CHANGE_ME@127.0.0.1:5432/ctxvault?sslmode=disable",
 	"mysql":         "mysql://ctxvault:CHANGE_ME@127.0.0.1:3306/ctxvault",
 	"oracle":        "oracle://ctxvault:CHANGE_ME@127.0.0.1:1521/FREEPDB1",
@@ -375,8 +378,9 @@ auth:
       token_file: secrets/peer.token
 
 storage:
-  # Chunk files live here. Keep it on persistent storage: the addresses in
-  # the mapping databases point at these files.
+  # Chunk files live here, named by their addresses, and nothing else. Keep
+  # it on persistent storage: the addresses in the mapping databases point
+  # at these files. The mapping database may not be inside it.
   data_dir: data
   max_bytes: 0            # 0 = no limit; e.g. 50GiB
   compression: auto
@@ -479,7 +483,7 @@ func splitArgs(args []string) (pos, flags []string) {
 		a := args[i]
 		if strings.HasPrefix(a, "-") {
 			flags = append(flags, a)
-			if !strings.Contains(a, "=") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && a != "--apply" && a != "--insecure" {
+			if !strings.Contains(a, "=") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") && a != "--apply" && a != "--insecure" && a != "--refs" {
 				flags = append(flags, args[i+1])
 				i++
 			}
@@ -506,6 +510,10 @@ func client(cmd string, args []string) error {
 	after := fs.String("after", "", "list after this id")
 	limit := fs.Int("limit", 100, "list at most this many")
 	apply := fs.Bool("apply", false, "gc: remove chunks (default is a dry run)")
+	withRefs := fs.Bool("refs", false, "lookup: include each match's full address list")
+	var addrs, lookNS multi
+	fs.Var(&addrs, "address", "lookup: a chunk address (repeatable)")
+	fs.Var(&lookNS, "namespace", "lookup: only this namespace (repeatable)")
 	var labels multi
 	fs.Var(&labels, "label", "label key=value for put (repeatable)")
 	pos, flags := splitArgs(args)
@@ -597,6 +605,36 @@ func client(cmd string, args []string) error {
 		resp, err = cf.do(http.MethodDelete, "/v1/contexts/"+url.PathEscape(pos[0])+"/"+url.PathEscape(pos[1]), nil, "")
 	case "backends":
 		resp, err = cf.do(http.MethodGet, "/v1/backends", nil, "")
+	case "lookup":
+		if *file != "-" {
+			data, err := os.ReadFile(*file)
+			if err != nil {
+				return err
+			}
+			q := url.Values{"from": {"content"}}
+			for _, n := range lookNS {
+				q.Add("namespace", n)
+			}
+			if *withRefs {
+				q.Set("include_refs", "true")
+			}
+			if *strategy != "" {
+				q.Set("strategy", *strategy)
+			}
+			if *ctype == "" {
+				*ctype = mime.TypeByExtension(filepath.Ext(*file))
+			}
+			resp, err = cf.do(http.MethodPost, "/v1/lookup?"+q.Encode(), bytes.NewReader(data), *ctype)
+			if err != nil {
+				return err
+			}
+			break
+		}
+		if len(addrs) == 0 {
+			return errors.New("usage: ctxvault lookup --address A [--address B]... | --file F")
+		}
+		body, _ := json.Marshal(map[string]any{"addresses": addrs, "namespaces": lookNS, "include_refs": *withRefs})
+		resp, err = cf.do(http.MethodPost, "/v1/lookup", bytes.NewReader(body), "application/json")
 	case "gc":
 		resp, err = cf.do(http.MethodPost, fmt.Sprintf("/v1/admin/gc?dry_run=%t", !*apply), nil, "")
 	}

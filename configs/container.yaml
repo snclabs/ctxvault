@@ -6,7 +6,8 @@
 #   CTXVAULT_MAPPING__BACKENDS__0__DSN=postgres://user:pass@db:5432/ctxvault
 #   CTXVAULT_NODE__ADVERTISE_URL=http://ctxvault-0.ctxvault:8080
 #
-# With no override the mapping lives in SQLite inside the data volume.
+# With no override the mapping lives in SQLite on its own volume
+# (/var/lib/ctxvault-mapping); the chunk volume holds only chunks.
 config_version: 1
 server:
   # CTXVAULT_SERVER__ACCESS__ALLOW__0=10.20.0.0/16, __1=app1.internal, ...
@@ -30,7 +31,7 @@ mapping:
   backends:
     - name: main
       kind: sqlite
-      dsn: /var/lib/ctxvault/mapping.db
+      dsn: /var/lib/ctxvault-mapping/mapping.db
 peers:
   token_env: CTXVAULT_APP_TOKEN
 log:

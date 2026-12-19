@@ -49,7 +49,7 @@ data:
           {{- if include "ctxvault.useDSN" . }}
           dsn_env: CTXVAULT_DSN
           {{- else }}
-          dsn: /var/lib/ctxvault/mapping.db
+          dsn: /var/lib/ctxvault-mapping/mapping.db
           {{- end }}
           prefix: {{ .Values.mapping.prefix | quote }}
           {{- with .Values.mapping.template }}

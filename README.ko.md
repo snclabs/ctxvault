@@ -119,6 +119,20 @@ docker build --build-arg DRIVER_VERSIONS="postgres=v5.12.0" .
 시작할 때 없는 객체를 만들고, 같은 이름이라도 CtxVault가 만들지 않은 객체에는 쓰지
 않고 거부합니다.
 
+## 주소가 하나라도 겹치는 컨텍스트를 모두 조회
+
+```bash
+ctxvault lookup --address cv1_7f3k… --address cv1_m9ad…   # 주소로 조회
+ctxvault lookup --file paragraph.md                       # 원문으로 조회 (저장할 때와 같은 방식으로 조각화)
+```
+
+`POST /v1/lookup`은 조회한 주소 중 **하나라도** 주소 묶음에 들어 있는 컨텍스트를
+**모두** 돌려주고, 각 컨텍스트가 어떤 주소를 공유하는지도 알려 줍니다. 주소 하나는
+`GET /v1/chunks/{address}/contexts`로 조회할 수 있습니다.
+
+노드 내부에는 주소를 이름으로 한 조각만 있고, 주소를 조합한 묶음은 매핑 DB에만
+있습니다. 그래서 조각 저장소 안에 SQLite 매핑 파일을 두면 거부합니다.
+
 ## 다른 기기로 쉽게 이전
 
 저장소는 파일 하나로 옮겨집니다. `ctxvault export --out vault.cvb`는 조각(주소별)과

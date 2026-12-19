@@ -2,6 +2,12 @@
 
 ## What must persist
 
+The node keeps **only chunks under their addresses** (and its node id) in
+`storage.data_dir`; the combined address maps live in the mapping database,
+never in the chunk store. A SQLite mapping file inside `data_dir` is refused
+by `ctxvault check`; the defaults put it in `mapping/` (binary) or
+`/var/lib/ctxvault-mapping` (container, Helm), each on its own volume.
+
 | What | Where | Lost means |
 |---|---|---|
 | Chunk files | `storage.data_dir/chunks` | Contexts written by this node cannot be read (unless another node replicated them) |

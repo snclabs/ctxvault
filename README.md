@@ -123,6 +123,22 @@ suffix so they stay distinct. With `auto_create: true` (the default) missing
 objects are created at start; an object with the same name that CtxVault did
 not create is refused rather than written to.
 
+## Find every context that shares an address
+
+```bash
+ctxvault lookup --address cv1_7f3k… --address cv1_m9ad…   # by addresses
+ctxvault lookup --file paragraph.md                       # by content, split as on store
+```
+
+`POST /v1/lookup` returns **every** context whose address map contains at
+least one of the queried addresses — one shared address is enough — with the
+addresses each one shares. `GET /v1/chunks/{address}/contexts` does the same
+for a single address.
+
+Inside the node there are only chunks under their addresses; the combined
+address maps live only in the mapping database, so a SQLite mapping file
+inside the chunk store is refused.
+
 ## Move it anywhere
 
 The storage moves with one file. `ctxvault export --out vault.cvb` packs the

@@ -13,6 +13,14 @@ their own version numbers (`GET /v1/version`).
   row, document, hash, item or index document. SQL no longer keeps a table of
   chunk rows; DynamoDB no longer splits the list over several items; Redis
   keeps one hash per context.
+- Lookup by address with any-overlap semantics: `POST /v1/lookup` (by
+  addresses, or by content split as on store), `GET /v1/chunks/{address}/contexts`
+  and `ctxvault lookup` return every context whose address map shares at
+  least one queried address, with the shared addresses.
+- The chunk store holds only chunks under their addresses (and the node id):
+  a SQLite mapping file inside `storage.data_dir` is refused, and the
+  defaults keep it on a separate path and volume (`mapping/`,
+  `/var/lib/ctxvault-mapping`).
 - A relative SQLite path is resolved against the configuration file's
   directory, like every other path (0.1.0 used the working directory).
 - Database schema 2. A database written by 0.1.0 (schema 1) is refused with

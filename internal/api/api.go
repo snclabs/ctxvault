@@ -10,6 +10,8 @@
 //	GET    /v1/contexts/{ns}?after=&limit=  list heads in id order
 //	GET    /v1/chunks/{address}             one chunk held by this node
 //	PUT    /v1/chunks                       store one chunk, returns its address
+//	POST   /v1/lookup                       every context sharing at least one of the given addresses
+//	GET    /v1/chunks/{address}/contexts    every context that uses one address
 //	GET    /v1/nodes                        registered nodes
 //	GET    /v1/backends                     databases, health and object names (admin)
 //	POST   /v1/admin/gc?dry_run=true        garbage-collect unreferenced chunks (admin)
@@ -118,6 +120,8 @@ func (s *Server) routes() {
 	h("HEAD /v1/chunks/{addr}", RoleRead, s.getChunk)
 	h("PUT /v1/chunks", RoleWrite, s.putChunk)
 	h("GET /v1/nodes", RoleRead, s.nodes)
+	h("POST /v1/lookup", RoleRead, s.lookup)
+	h("GET /v1/chunks/{addr}/contexts", RoleRead, s.chunkContexts)
 	h("GET /v1/backends", RoleAdmin, s.backends)
 	h("POST /v1/admin/gc", RoleAdmin, s.gc)
 	h("GET /v1/admin/export", RoleAdmin, s.export)
@@ -519,6 +523,78 @@ func (s *Server) putChunk(w http.ResponseWriter, r *http.Request, p *principal) 
 		status = http.StatusCreated
 	}
 	writeJSON(w, status, map[string]any{"address": addr, "size": len(data), "created": created})
+}
+
+// lookup finds every context whose address map shares at least one address
+// with the query. The query is a JSON body {"addresses": [...],
+// "namespaces": [...], "include_refs": bool}, or, with ?from=content, any
+// bytes, split the way a stored context would be (same strategy and sizes,
+// adjustable with strategy/min/target/max) to get the addresses.
+func (s *Server) lookup(w http.ResponseWriter, r *http.Request, p *principal) {
+	q := r.URL.Query()
+	var req struct {
+		Addresses   []string `json:"addresses"`
+		Namespaces  []string `json:"namespaces"`
+		IncludeRefs bool     `json:"include_refs"`
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.opt.MaxBodyBytes))
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var fromContent []string
+	if q.Get("from") == "content" {
+		var co chunker.Options
+		co.Strategy = q.Get("strategy")
+		for name, dst := range map[string]*int{"min": &co.Min, "target": &co.Target, "max": &co.Max} {
+			if v := q.Get(name); v != "" {
+				n, err := strconv.Atoi(v)
+				if err != nil || n <= 0 {
+					writeErr(w, http.StatusBadRequest, "invalid", name+" must be a positive number of bytes")
+					return
+				}
+				*dst = n
+			}
+		}
+		addrs, err := s.v.AddressesOf(body, r.Header.Get("Content-Type"), co)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		req.Addresses, fromContent = addrs, addrs
+		req.Namespaces = q["namespace"]
+		req.IncludeRefs = q.Get("include_refs") == "true"
+	} else if err := json.Unmarshal(body, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid", "send {\"addresses\": [...]} as JSON, or any bytes with ?from=content")
+		return
+	}
+	res, err := s.v.Lookup(r.Context(), req.Addresses, req.Namespaces, req.IncludeRefs)
+	if err != nil {
+		if strings.Contains(err.Error(), "not a chunk address") {
+			writeErr(w, http.StatusBadRequest, "invalid", err.Error())
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	out := map[string]any{"queried": res.Queried, "scanned": res.Scanned, "matches": res.Matches, "count": len(res.Matches)}
+	if fromContent != nil {
+		out["query_addresses"] = fromContent
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) chunkContexts(w http.ResponseWriter, r *http.Request, p *principal) {
+	res, err := s.v.Lookup(r.Context(), []string{r.PathValue("addr")}, r.URL.Query()["namespace"], false)
+	if err != nil {
+		if strings.Contains(err.Error(), "not a chunk address") {
+			writeErr(w, http.StatusBadRequest, "invalid", err.Error())
+			return
+		}
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"address": r.PathValue("addr"), "scanned": res.Scanned, "matches": res.Matches, "count": len(res.Matches)})
 }
 
 func (s *Server) nodes(w http.ResponseWriter, r *http.Request, p *principal) {

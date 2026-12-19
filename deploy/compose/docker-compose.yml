@@ -35,11 +35,12 @@ services:
       CTXVAULT_ADMIN_TOKEN: ${CTXVAULT_ADMIN_TOKEN:?set CTXVAULT_ADMIN_TOKEN in .env}
       CTXVAULT_APP_TOKEN: ${CTXVAULT_APP_TOKEN:?set CTXVAULT_APP_TOKEN in .env}
       CTXVAULT_MAPPING__BACKENDS__0__KIND: ${CTXVAULT_KIND:-sqlite}
-      CTXVAULT_MAPPING__BACKENDS__0__DSN: ${CTXVAULT_DSN:-/var/lib/ctxvault/mapping.db}
+      CTXVAULT_MAPPING__BACKENDS__0__DSN: ${CTXVAULT_DSN:-/var/lib/ctxvault-mapping/mapping.db}
       CTXVAULT_NODE__ADVERTISE_URL: http://ctxvault:8080
       CTXVAULT_MAPPING__STARTUP_WAIT: 180s
     volumes:
-      - ctxvault-data:/var/lib/ctxvault
+      - ctxvault-data:/var/lib/ctxvault             # chunks only
+      - ctxvault-mapping:/var/lib/ctxvault-mapping  # SQLite mapping, when no other database is chosen
     deploy:
       resources:
         limits:
@@ -130,6 +131,7 @@ services:
 
 volumes:
   ctxvault-data:
+  ctxvault-mapping:
   postgres-data:
   mysql-data:
   mariadb-data:

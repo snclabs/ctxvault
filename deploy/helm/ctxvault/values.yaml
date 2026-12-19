@@ -13,7 +13,8 @@ imagePullSecrets: []
 replicaCount: 1
 
 persistence:
-  size: 20Gi
+  size: 20Gi             # chunk volume: chunks under their addresses, nothing else
+  mappingSize: 2Gi       # separate volume for the SQLite mapping (kind sqlite only)
   storageClass: ""       # "" = the cluster default
   accessModes: [ReadWriteOnce]
 

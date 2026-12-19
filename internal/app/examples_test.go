@@ -50,3 +50,23 @@ func TestSQLitePathFollowsConfig(t *testing.T) {
 		t.Errorf("non-sqlite DSN changed: %s", got)
 	}
 }
+
+// The mapping database may not live inside the chunk store.
+func TestMappingOutsideChunkStore(t *testing.T) {
+	c := config.Default()
+	c.Dir = t.TempDir()
+	c.Auth.Required = false
+	c.Storage.DataDir = "data"
+	for dsn, bad := range map[string]bool{"data/mapping.db": true, "./data/sub/m.db": true, "mapping/mapping.db": false, "data-mapping/m.db": false} {
+		c.Mapping.Backends = []config.Backend{{Kind: "sqlite", DSN: dsn}}
+		found := false
+		for _, f := range c.Check(KindOK) {
+			if strings.Contains(f.Msg, "inside storage.data_dir") {
+				found = true
+			}
+		}
+		if found != bad {
+			t.Errorf("%s: refused=%v, want %v", dsn, found, bad)
+		}
+	}
+}

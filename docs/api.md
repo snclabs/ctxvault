@@ -58,6 +58,30 @@ Response headers on `GET`: `ETag` (the root address), `X-Ctxvault-Version`,
 `X-Ctxvault-Root`, `X-Ctxvault-Chunks`, `X-Ctxvault-Backend` (which database
 answered).
 
+## Lookup by address: any overlap
+
+| Method and path | Role | Description |
+|---|---|---|
+| `POST /v1/lookup` | read | Every context whose address map shares **at least one** address with the query |
+| `POST /v1/lookup?from=content` | read | The same, with any bytes as the query: they are split the way a stored context would be (`strategy`, `min`, `target`, `max` adjust it) and their addresses are looked up |
+| `GET /v1/chunks/{address}/contexts` | read | Every context that uses one address |
+
+```json
+POST /v1/lookup
+{"addresses": ["cv1_…", "cv1_…"], "namespaces": ["team"], "include_refs": false}
+
+200 {"queried": 2, "scanned": 412, "count": 3,
+     "matches": [{"namespace": "team", "id": "plan", "version": …, "root": "cv1_…",
+                  "matched": ["cv1_…"], …}, …]}
+```
+
+One shared address is enough for a context to match, and every matching
+context is returned (no paging, no limit). `matched` lists the shared
+addresses in the order they appear in that context; `include_refs` adds the
+full address list. Without `namespaces` all namespaces are searched. A lookup
+reads the address map of every context in the namespaces searched, so its
+cost grows with their number; limit the namespaces where you can.
+
 ## Chunks
 
 | Method and path | Role | Description |

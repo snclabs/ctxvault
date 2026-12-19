@@ -557,6 +557,15 @@ func (c *Config) Check(kindOK func(string) bool) []Finding {
 			t := true
 			b.AutoCreate = &t
 		}
+		// The chunk store holds chunks under their addresses and nothing
+		// else; the combined address maps live in the mapping database,
+		// which therefore may not be a file inside it.
+		if k := strings.ToLower(b.Kind); (k == "sqlite" || k == "sqlite3") && v != "" {
+			file, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(c.SQLitePath(v), "sqlite://"), "file:"), "?")
+			if file != ":memory:" && c.Storage.DataDir != "" && within(file, c.Path(c.Storage.DataDir)) {
+				add(p+".dsn", "the SQLite file %s is inside storage.data_dir; the chunk store holds only chunks under their addresses, so put the mapping database elsewhere (for example mapping/mapping.db)", file)
+			}
+		}
 		if b.PerNamespace && b.Template != "" && !strings.Contains(b.Template, "{namespace}") {
 			add(p+".template", "must contain {namespace} when per_namespace is true")
 		}
@@ -586,6 +595,32 @@ func (c *Config) Check(kindOK func(string) bool) []Finding {
 		add("log.format", "use json or text")
 	}
 	return fs
+}
+
+// SQLitePath resolves the file of a SQLite DSN against the configuration's
+// directory and returns the DSN with that path (query kept).
+func (c *Config) SQLitePath(dsn string) string {
+	rest := strings.TrimPrefix(strings.TrimPrefix(dsn, "sqlite://"), "file:")
+	path, query, _ := strings.Cut(rest, "?")
+	if path == "" || path == ":memory:" || filepath.IsAbs(path) {
+		return dsn
+	}
+	out := c.Path(path)
+	if query != "" {
+		out += "?" + query
+	}
+	return out
+}
+
+// within reports whether path is dir or inside it.
+func within(path, dir string) bool {
+	p, err1 := filepath.Abs(path)
+	d, err2 := filepath.Abs(dir)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	rel, err := filepath.Rel(d, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // ChunkOptions returns the configured default chunking.

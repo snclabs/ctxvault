@@ -9,6 +9,8 @@ claimed about it.
 | `gofmt -l .` empty, `go vet ./...` | PASS | — |
 | Unit tests: chunker (lossless, bounds, UTF-8, paragraph preference, shift resistance), chunk store (dedup, reopen, corruption, quota), naming, configuration | PASS | test-databases.log |
 | One record per context: one row for contexts of 1, 1,201 and 10,000 chunks, no chunk-row table, 10,000-chunk map under 500 KB; chunk map encoding round trip and rejection of damaged maps; schema-1 database refused | PASS | test-databases.log |
+| Lookup with any overlap: one shared address returns the context, several queried addresses return every context sharing any of them, across namespaces or limited to some, by content, by one address, none when nothing is shared, refusal of a malformed address — SQLite, PostgreSQL 18, MariaDB 11.8, Redis 8 | PASS | test-databases.log |
+| Chunk store holds only address-named chunk files and the node id; a SQLite mapping file inside it is refused | PASS | test-databases.log |
 | Backend contract, shared and per-namespace layouts: SQLite | PASS | test-databases.log |
 | Backend contract: PostgreSQL 18.7 | PASS | test-databases.log |
 | Backend contract: MariaDB 11.8.6 (MySQL protocol) | PASS | test-databases.log |

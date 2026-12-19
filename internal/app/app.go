@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -124,16 +123,7 @@ func sqlitePath(c *config.Config, kind, dsn string) string {
 	if canon, _ := backend.Canonical(kind); canon != "sqlite" {
 		return dsn
 	}
-	rest := strings.TrimPrefix(strings.TrimPrefix(dsn, "sqlite://"), "file:")
-	path, query, _ := strings.Cut(rest, "?")
-	if path == "" || path == ":memory:" || filepath.IsAbs(path) {
-		return dsn
-	}
-	out := c.Path(path)
-	if query != "" {
-		out += "?" + query
-	}
-	return out
+	return c.SQLitePath(dsn)
 }
 
 // certReloader serves the certificate files and picks up replaced files

@@ -31,7 +31,7 @@ limits:
 mapping:
   backends:
     - kind: sqlite
-      dsn: data/map.db
+      dsn: mapping/map.db
       timeout: 5s
 `
 
