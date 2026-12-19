@@ -40,28 +40,25 @@
 <text x="806" y="210" class="t b" text-anchor="start">data_dir/</text>
 <text x="806" y="232" class="m mono" text-anchor="start">chunks/…/cv1_…</text>
 <rect x="32" y="290" width="936" height="132" rx="14" fill="url(#g2)" stroke="#86efac" stroke-width="1.5" filter="url(#sh)"/>
-<text x="50" y="318" class="t b" text-anchor="start">4. DB의 매핑 행</text>
+<text x="50" y="318" class="t b" text-anchor="start">4. DB에는 컨텍스트당 레코드 하나 — 주소 목록을 하나로 조합한 맵</text>
 <text x="50" y="346" class="t s" text-anchor="start">ns</text>
 <text x="150" y="346" class="t s" text-anchor="start">ctx_id</text>
 <text x="250" y="346" class="t s" text-anchor="start">ver</text>
-<text x="340" y="346" class="t s" text-anchor="start">seq</text>
-<text x="400" y="346" class="t s" text-anchor="start">addr</text>
-<text x="620" y="346" class="t s" text-anchor="start">off_bytes</text>
-<text x="760" y="346" class="t s" text-anchor="start">size_bytes</text>
+<text x="340" y="346" class="t s" text-anchor="start">chunks</text>
+<text x="410" y="346" class="t s" text-anchor="start">root_addr</text>
+<text x="560" y="346" class="t s" text-anchor="start">chunk_map</text>
 <text x="50" y="370" class="m mono" text-anchor="start">default</text>
 <text x="150" y="370" class="m mono" text-anchor="start">notes</text>
 <text x="250" y="370" class="m mono" text-anchor="start">1734…</text>
-<text x="340" y="370" class="m mono" text-anchor="start">0</text>
-<text x="400" y="370" class="m mono" text-anchor="start">cv1_7f3k…q2</text>
-<text x="620" y="370" class="m mono" text-anchor="start">0</text>
-<text x="760" y="370" class="m mono" text-anchor="start">4096</text>
+<text x="340" y="370" class="m mono" text-anchor="start">2</text>
+<text x="410" y="370" class="m mono" text-anchor="start">cv1_q8rt…n4</text>
+<text x="560" y="370" class="m mono" text-anchor="start">cvm1:Q1ZNAQK4…  (cv1_7f3k… 4096, cv1_m9ad… 3870)</text>
 <text x="50" y="394" class="m mono" text-anchor="start">default</text>
-<text x="150" y="394" class="m mono" text-anchor="start">notes</text>
-<text x="250" y="394" class="m mono" text-anchor="start">1734…</text>
-<text x="340" y="394" class="m mono" text-anchor="start">1</text>
-<text x="400" y="394" class="m mono" text-anchor="start">cv1_m9ad…5x</text>
-<text x="620" y="394" class="m mono" text-anchor="start">4096</text>
-<text x="760" y="394" class="m mono" text-anchor="start">3870</text>
+<text x="150" y="394" class="m mono" text-anchor="start">plan</text>
+<text x="250" y="394" class="m mono" text-anchor="start">1735…</text>
+<text x="340" y="394" class="m mono" text-anchor="start">38</text>
+<text x="410" y="394" class="m mono" text-anchor="start">cv1_c2zw…7a</text>
+<text x="560" y="394" class="m mono" text-anchor="start">cvm1:Q1ZNASb7…  (38 addresses, one value)</text>
 <path d="M634,250 L634,290" stroke="#2563eb" stroke-width="2" fill="none" marker-end="url(#ab)"/>
 <text x="32" y="452" class="t s" text-anchor="start">읽기: 매핑 → 주소 → 파일(또는 다른 노드) → 검증된 원본 바이트</text>
 </svg>

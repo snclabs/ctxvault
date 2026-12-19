@@ -60,7 +60,7 @@ T = {
         "split": "1. Split", "split_s": "paragraph / sentence aware, lossless",
         "addr": "2. Address", "addr_s": "cv1_ + base32(SHA-256)",
         "files": "3. Local files", "files_s": "written once, deduplicated",
-        "map": "4. Mapping rows in your database",
+        "map": "4. One record per context in your database — the addresses combined into one map",
         "read": "Read: mapping → addresses → files (or peer) → the exact bytes, verified",
     },
     "ko": {
@@ -78,7 +78,7 @@ T = {
         "split": "1. 조각화", "split_s": "문단·문장 경계 인식, 무손실",
         "addr": "2. 주소", "addr_s": "cv1_ + base32(SHA-256)",
         "files": "3. 로컬 파일", "files_s": "한 번만 기록, 중복 제거",
-        "map": "4. DB의 매핑 행",
+        "map": "4. DB에는 컨텍스트당 레코드 하나 — 주소 목록을 하나로 조합한 맵",
         "read": "읽기: 매핑 → 주소 → 파일(또는 다른 노드) → 검증된 원본 바이트",
     },
 }
@@ -149,10 +149,10 @@ def flow(lang):
     o += [arrow(744, 215, 790, 215, blue=True), box(790, 180, 178, 70, "url(#g3)", "#fdba74"), text(806, 210, "data_dir/"),
           text(806, 232, "chunks/…/cv1_…", "m mono")]
     o += [box(32, 290, 936, 132, "url(#g2)", "#86efac"), text(50, 318, t["map"])]
-    rows = [("ns", "ctx_id", "ver", "seq", "addr", "off_bytes", "size_bytes"),
-            ("default", "notes", "1734…", "0", "cv1_7f3k…q2", "0", "4096"),
-            ("default", "notes", "1734…", "1", "cv1_m9ad…5x", "4096", "3870")]
-    cols = [50, 150, 250, 340, 400, 620, 760]
+    rows = [("ns", "ctx_id", "ver", "chunks", "root_addr", "chunk_map"),
+            ("default", "notes", "1734…", "2", "cv1_q8rt…n4", "cvm1:Q1ZNAQK4…  (cv1_7f3k… 4096, cv1_m9ad… 3870)"),
+            ("default", "plan", "1735…", "38", "cv1_c2zw…7a", "cvm1:Q1ZNASb7…  (38 addresses, one value)")]
+    cols = [50, 150, 250, 340, 410, 560]
     for r, row in enumerate(rows):
         for c, v in enumerate(row):
             o.append(text(cols[c], 346 + r * 24, v, "m mono" if r else "t s"))
