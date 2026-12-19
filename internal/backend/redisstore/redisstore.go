@@ -331,6 +331,49 @@ func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
 	return n > 0, err
 }
 
+// Scan reads every record of a namespace in pipelined batches.
+func (s *store) Scan(ctx context.Context, ns string, fn func(*model.Manifest) error) error {
+	_, ids, err := s.keys(ns, "x")
+	if err != nil {
+		return err
+	}
+	min := "-"
+	for {
+		members, err := s.c.ZRangeByLex(ctx, ids, &redis.ZRangeBy{Min: min, Max: "+", Count: 500}).Result()
+		if err != nil {
+			return err
+		}
+		cmds := make([]*redis.MapStringStringCmd, len(members))
+		if _, err := s.c.Pipelined(ctx, func(p redis.Pipeliner) error {
+			for i, id := range members {
+				head, _, _ := s.keys(ns, id)
+				cmds[i] = p.HGetAll(ctx, head)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		for i, c := range cmds {
+			f := c.Val()
+			if len(f) == 0 {
+				continue // removed meanwhile
+			}
+			h := headOf(ns, members[i], f)
+			refs, err := chunkmap.FromText(f["map"], h.Bytes)
+			if err != nil {
+				return fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, members[i], err)
+			}
+			if err := fn(&model.Manifest{Head: h, Refs: refs}); err != nil {
+				return err
+			}
+		}
+		if len(members) < 500 {
+			return nil
+		}
+		min = "(" + members[len(members)-1]
+	}
+}
+
 func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.Head, error) {
 	_, ids, err := s.keys(ns, "x")
 	if err != nil {

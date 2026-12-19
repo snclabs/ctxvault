@@ -65,6 +65,11 @@ chunking:
 storage:
   maxBytes: 0            # 0 = no limit inside the volume
   compression: auto
+  # Keyed addresses (recommended): name a Secret holding the key (32+
+  # characters). Every replica uses the same key. Set before storing data.
+  addressKey:
+    existingSecret: ""
+    key: address-key
 
 gc:
   interval: 6h

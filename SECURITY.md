@@ -20,8 +20,12 @@ Report vulnerabilities privately through GitHub's "Report a vulnerability"
 - **Secrets**: tokens and connection strings can come from files or
   environment variables; connection strings are logged with the password
   hidden. `ctxvault init` writes secret files with mode 0600.
-- **Integrity**: every chunk is checked against its SHA-256 address when read
+- **Integrity**: every chunk is checked against its address when read
   locally or fetched from another node.
+- **Addresses that do not reveal content**: with `storage.address_key`,
+  addresses are HMAC-SHA256 under a secret key, so the addresses in a mapping
+  database cannot be used to confirm a guessed chunk. Without a key they are
+  plain SHA-256, which a short, guessable paragraph can be matched against.
 - **Isolation of database objects**: CtxVault refuses tables, collections,
   indexes or keys that it did not create, and databases written by a newer
   schema.

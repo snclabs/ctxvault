@@ -57,3 +57,25 @@ func TestRejectsBadInput(t *testing.T) {
 		t.Fatal("non-contiguous offsets accepted")
 	}
 }
+
+func TestKeyedMaps(t *testing.T) {
+	k := address.New([]byte("0123456789abcdef0123456789abcdef"))
+	var refs []model.ChunkRef
+	var off int64
+	for i := 0; i < 50; i++ {
+		refs = append(refs, model.ChunkRef{Address: k.Of([]byte(fmt.Sprint(i))), Offset: off, Size: 10})
+		off += 10
+	}
+	txt, err := Text(refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := FromText(txt, off)
+	if err != nil || out[7] != refs[7] || !address.Keyed(out[0].Address) {
+		t.Fatalf("keyed round trip: %v", err)
+	}
+	refs[3].Address = address.Of([]byte("plain"))
+	if _, err := Text(refs); err == nil {
+		t.Fatal("a map mixing plain and keyed addresses was accepted")
+	}
+}

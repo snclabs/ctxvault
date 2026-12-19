@@ -1,4 +1,4 @@
-{"time":"2026-12-19T17:34:08.18672265+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
+{"time":"2026-12-19T17:39:41.336858002+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
 ok    stored bytes read back unchanged
 ok    node id unchanged after restart
 ok    chunk files unchanged after restart (1501)
@@ -10,7 +10,8 @@ ok    lookup by content finds every context sharing an address
 ok    lookup by one address
 ok    related contexts of a stored context, with content
 ok    gc keeps chunks still used by another context
-{"time":"2026-12-19T17:34:09.124129398+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
+ok    import under another address key is refused with a message
+{"time":"2026-12-19T17:39:42.353632928+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
 ok    offline import of the exported bundle
 ok    bytes served by the new installation
 ok    same addresses, now owned by the new node

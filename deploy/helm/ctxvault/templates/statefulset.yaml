@@ -61,6 +61,13 @@ spec:
                   name: {{ include "ctxvault.dsnSecret" . }}
                   key: {{ .Values.mapping.dsnKey }}
             {{- end }}
+            {{- if .Values.storage.addressKey.existingSecret }}
+            - name: CTXVAULT_ADDRESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.storage.addressKey.existingSecret }}
+                  key: {{ .Values.storage.addressKey.key }}
+            {{- end }}
             {{- range $k, $v := .Values.extraEnv }}
             - name: {{ $k }}
               value: {{ $v | quote }}

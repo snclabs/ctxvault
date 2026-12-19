@@ -279,7 +279,7 @@ func (v *Vault) AddressesOf(data []byte, contentType string, req chunker.Options
 	var out []string
 	prev := 0
 	for _, end := range chunker.Split(data, opt) {
-		a := address.Of(data[prev:end])
+		a := v.store.Addresser().Of(data[prev:end])
 		if !seen[a] {
 			seen[a] = true
 			out = append(out, a)
@@ -316,7 +316,7 @@ func (v *Vault) QueryAddresses(data []byte, contentType string, req chunker.Opti
 			if chunker.Blank(c) {
 				continue
 			}
-			if a := address.Of(c); !seen[a] {
+			if a := v.store.Addresser().Of(c); !seen[a] {
 				seen[a] = true
 				out = append(out, a)
 			}
@@ -405,50 +405,105 @@ func (v *Vault) Lookup(ctx context.Context, addrs []string, namespaces []string,
 		namespaces = nss
 	}
 	sort.Strings(namespaces)
+	check := func(m *model.Manifest) {
+		res.Scanned++
+		var matched []string
+		seen := map[string]bool{}
+		for _, r := range m.Refs {
+			if want[r.Address] && !seen[r.Address] {
+				seen[r.Address] = true
+				matched = append(matched, r.Address)
+			}
+		}
+		if len(matched) == 0 {
+			return
+		}
+		mt := Match{Head: m.Head, Matched: matched}
+		if withRefs {
+			mt.Refs = m.Refs
+		}
+		res.Matches = append(res.Matches, mt)
+	}
 	for _, ns := range namespaces {
 		if err := model.ValidNamespace(ns); err != nil {
 			return nil, err
 		}
-		after := ""
-		for {
-			heads, _, err := v.List(ctx, ns, after, 500)
-			if err != nil {
-				return nil, err
-			}
-			for _, h := range heads {
-				m, _, err := v.Manifest(ctx, ns, h.ID)
-				if errors.Is(err, model.ErrNotFound) {
-					continue // deleted meanwhile
-				}
-				if err != nil {
-					return nil, err
-				}
-				res.Scanned++
-				var matched []string
-				seen := map[string]bool{}
-				for _, r := range m.Refs {
-					if want[r.Address] && !seen[r.Address] {
-						seen[r.Address] = true
-						matched = append(matched, r.Address)
-					}
-				}
-				if len(matched) == 0 {
-					continue
-				}
-				mt := Match{Head: m.Head, Matched: matched}
-				if withRefs {
-					mt.Refs = m.Refs
-				}
-				res.Matches = append(res.Matches, mt)
-			}
-			if len(heads) < 500 {
-				break
-			}
-			after = heads[len(heads)-1].ID
+		if err := v.scan(ctx, ns, check); err != nil {
+			return nil, err
 		}
 	}
 	v.m.Inc("ctxvault_lookups_total", "Overlap lookups by address.", 1)
 	return res, nil
+}
+
+// scan calls fn for every context of a namespace, read from the first
+// database that answers: in one streaming pass where the database supports
+// it, otherwise listed page by page and read with 16 requests in flight.
+func (v *Vault) scan(ctx context.Context, ns string, fn func(*model.Manifest)) error {
+	var firstErr error
+	for _, b := range v.backends {
+		if err := v.ensure(ctx, b, ns); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if sc, ok := b.Backend.(backend.Scanner); ok {
+			err := sc.Scan(ctx, ns, func(m *model.Manifest) error { fn(m); return nil })
+			if err == nil {
+				return nil
+			}
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", b.Name, err)
+			}
+			continue
+		}
+		if err := v.scanByList(ctx, b, ns, fn); err != nil {
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", b.Name, err)
+			}
+			continue
+		}
+		return nil
+	}
+	return firstErr
+}
+
+func (v *Vault) scanByList(ctx context.Context, b Named, ns string, fn func(*model.Manifest)) error {
+	after := ""
+	for {
+		heads, err := b.List(ctx, ns, after, 500)
+		if err != nil {
+			return err
+		}
+		out := make([]*model.Manifest, len(heads))
+		errs := make([]error, len(heads))
+		sem := make(chan struct{}, 16)
+		var wg sync.WaitGroup
+		for i, h := range heads {
+			wg.Add(1)
+			sem <- struct{}{}
+			go func(i int, id string) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				out[i], errs[i] = b.Get(ctx, ns, id)
+			}(i, h.ID)
+		}
+		wg.Wait()
+		for i := range heads {
+			if errors.Is(errs[i], model.ErrNotFound) {
+				continue // removed meanwhile
+			}
+			if errs[i] != nil {
+				return errs[i]
+			}
+			fn(out[i])
+		}
+		if len(heads) < 500 {
+			return nil
+		}
+		after = heads[len(heads)-1].ID
+	}
 }
 
 // writeMapping writes m to the databases under the write policy. A
@@ -763,9 +818,9 @@ func (v *Vault) fetch(ctx context.Context, node, addr string) ([]byte, error) {
 			lastErr = fmt.Errorf("node %q answered %s", node, resp.Status)
 			continue
 		}
-		if address.Of(data) != addr {
+		if !v.store.Addresser().Verify(addr, data) {
 			v.m.Inc("ctxvault_peer_fetch_total", "Chunks fetched from other nodes.", 1, "outcome", "mismatch")
-			return nil, fmt.Errorf("node %q sent bytes that do not match %s", node, addr)
+			return nil, fmt.Errorf("node %q sent bytes that do not match %s (with keyed addresses, every node needs the same storage.address_key)", node, addr)
 		}
 		v.m.Inc("ctxvault_peer_fetch_total", "Chunks fetched from other nodes.", 1, "outcome", "ok")
 		if v.opt.ReplicateOnRead {

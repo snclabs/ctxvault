@@ -1,20 +1,30 @@
 // Package address derives the content address of a chunk.
 //
-// An address is "cv1_" followed by the SHA-256 digest of the chunk's bytes in
-// lower-case base32 without padding: 56 ASCII characters that are safe in
-// URLs, file names, database identifiers and key names. Equal bytes always
-// get the same address, so a chunk is stored once however many contexts use
-// it, and a chunk read back can be checked against its own address.
+// An address is a 4-character prefix and a 32-byte digest of the chunk's
+// bytes in lower-case base32 without padding: 56 ASCII characters that are
+// safe in URLs, file names, database identifiers and key names.
+//
+//	cv1_  SHA-256 of the bytes
+//	cvk_  HMAC-SHA256 of the bytes under the store's address key
+//
+// Equal bytes get the same address under the same key, so a chunk is stored
+// once however many contexts use it, and a chunk read back can be checked
+// against its own address. A keyed address cannot be reproduced without the
+// key, so seeing it does not let anyone confirm a guess about the content.
 package address
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base32"
 	"strings"
 )
 
-// Prefix marks the address format and its version.
-const Prefix = "cv1_"
+// Prefixes mark the address kind.
+const (
+	Prefix      = "cv1_"
+	KeyedPrefix = "cvk_"
+)
 
 // Len is the length of an address in bytes.
 const Len = len(Prefix) + 52
@@ -29,7 +39,7 @@ func Of(data []byte) string {
 
 // Valid reports whether s is a well-formed address.
 func Valid(s string) bool {
-	if len(s) != Len || !strings.HasPrefix(s, Prefix) {
+	if len(s) != Len || !strings.HasPrefix(s, Prefix) && !strings.HasPrefix(s, KeyedPrefix) {
 		return false
 	}
 	for i := len(Prefix); i < len(s); i++ {
@@ -51,9 +61,49 @@ func Digest(s string) ([]byte, bool) {
 	return b, err == nil && len(b) == sha256.Size
 }
 
-// FromDigest returns the address of a 32-byte SHA-256 digest.
-func FromDigest(d []byte) string {
-	return Prefix + enc.EncodeToString(d)
+// FromDigest returns the address of a 32-byte digest with the given prefix.
+func FromDigest(prefix string, d []byte) string {
+	return prefix + enc.EncodeToString(d)
+}
+
+// Keyed reports whether an address was made with an address key.
+func Keyed(s string) bool { return strings.HasPrefix(s, KeyedPrefix) }
+
+// Addresser computes and checks addresses, keyed when it has a key. The zero
+// value and nil make plain SHA-256 addresses.
+type Addresser struct{ key []byte }
+
+// New returns an Addresser; an empty key gives plain addresses.
+func New(key []byte) *Addresser {
+	if len(key) == 0 {
+		return &Addresser{}
+	}
+	return &Addresser{key: append([]byte(nil), key...)}
+}
+
+// Keyed reports whether this Addresser makes keyed addresses.
+func (a *Addresser) Keyed() bool { return a != nil && len(a.key) > 0 }
+
+// Of returns the address of data.
+func (a *Addresser) Of(data []byte) string {
+	if !a.Keyed() {
+		return Of(data)
+	}
+	m := hmac.New(sha256.New, a.key)
+	m.Write(data)
+	return KeyedPrefix + enc.EncodeToString(m.Sum(nil))
+}
+
+// Verify reports whether addr is the address of data. A plain address is
+// checked with SHA-256 whatever the key; a keyed one needs the same key.
+func (a *Addresser) Verify(addr string, data []byte) bool {
+	switch {
+	case strings.HasPrefix(addr, Prefix):
+		return hmac.Equal([]byte(Of(data)), []byte(addr))
+	case strings.HasPrefix(addr, KeyedPrefix) && a.Keyed():
+		return hmac.Equal([]byte(a.Of(data)), []byte(addr))
+	}
+	return false
 }
 
 // Root returns the address of an ordered list of chunk addresses and sizes,

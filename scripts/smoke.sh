@@ -84,6 +84,13 @@ CTXVAULT_TOKEN=$(cat "$WORK/vault/secrets/admin.token") "$BIN" export --out "$WO
 stop
 "$BIN" init --dir "$WORK/vault2" >/dev/null
 sed "s/127.0.0.1:8080/127.0.0.1:$port/" "$WORK/vault2/ctxvault.yaml" >"$WORK/vault2/c.yaml"
+# Its own, different address key: the keyed bundle is refused.
+if "$BIN" import --config "$WORK/vault2/c.yaml" --in "$WORK/move.cvb" >/dev/null 2>"$WORK/import-err.txt"; then
+	echo "FAIL  a bundle with keyed addresses was imported under another key"; exit 1
+fi
+check "$(grep -c 'address_key' "$WORK/import-err.txt")" 1 "import under another address key is refused with a message"
+# Moving storage means moving the key with it.
+cp "$WORK/vault/secrets/address.key" "$WORK/vault2/secrets/address.key"
 "$BIN" import --config "$WORK/vault2/c.yaml" --in "$WORK/move.cvb" >"$WORK/import.json"
 check "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["contexts"])' "$WORK/import.json")" 1 "offline import of the exported bundle"
 CFG=$WORK/vault2/c.yaml

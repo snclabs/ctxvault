@@ -193,7 +193,7 @@ func TLSConfig(c *config.Config) (*tls.Config, error) {
 // configuration without serving HTTP, for offline export and import. The
 // returned function closes the databases.
 func OpenVault(ctx context.Context, c *config.Config, log *slog.Logger) (*vault.Vault, func(), error) {
-	store, err := chunkstore.Open(c.Path(c.Storage.DataDir), chunkstore.Options{MaxBytes: int64(c.Storage.MaxBytes), Compression: c.Storage.Compression, Sync: c.Storage.Sync})
+	store, err := chunkstore.Open(c.Path(c.Storage.DataDir), chunkstore.Options{MaxBytes: int64(c.Storage.MaxBytes), Compression: c.Storage.Compression, Sync: c.Storage.Sync, AddressKey: []byte(c.Storage.AddressKeyValue)})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -234,7 +234,7 @@ type Server struct {
 // Start builds and starts a server from a checked configuration.
 func Start(ctx context.Context, c *config.Config, log *slog.Logger) (*Server, error) {
 	reg := metrics.New()
-	store, err := chunkstore.Open(c.Path(c.Storage.DataDir), chunkstore.Options{MaxBytes: int64(c.Storage.MaxBytes), Compression: c.Storage.Compression, Sync: c.Storage.Sync})
+	store, err := chunkstore.Open(c.Path(c.Storage.DataDir), chunkstore.Options{MaxBytes: int64(c.Storage.MaxBytes), Compression: c.Storage.Compression, Sync: c.Storage.Sync, AddressKey: []byte(c.Storage.AddressKeyValue)})
 	if err != nil {
 		return nil, err
 	}
@@ -379,7 +379,7 @@ func Start(ctx context.Context, c *config.Config, log *slog.Logger) (*Server, er
 		})
 	}
 	log.Info("ctxvault started", "version", version.Version, "node", nodeID, "advertise_url", advertise,
-		"http", s.HTTPAddr, "https", s.HTTPSAddr, "data_dir", store.Dir(), "chunks", store.Stats().Chunks, "write_policy", c.Mapping.WritePolicy)
+		"http", s.HTTPAddr, "https", s.HTTPSAddr, "data_dir", store.Dir(), "chunks", store.Stats().Chunks, "keyed_addresses", store.Addresser().Keyed(), "write_policy", c.Mapping.WritePolicy)
 	return s, nil
 }
 

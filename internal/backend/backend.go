@@ -110,6 +110,14 @@ type Backend interface {
 	Close() error
 }
 
+// Scanner is implemented by backends that can read every record of a
+// namespace in one streaming pass (one query or a few pipelined batches),
+// which makes a lookup over many contexts cheap. Backends without it are
+// read with List and Get.
+type Scanner interface {
+	Scan(ctx context.Context, ns string, fn func(*model.Manifest) error) error
+}
+
 // Kind describes one supported database family.
 type Kind struct {
 	Name    string   // canonical kind, also the naming rule

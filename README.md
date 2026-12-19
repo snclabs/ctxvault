@@ -177,6 +177,13 @@ Together with addresses-only mapping this keeps the content private: the
 external database never holds the text, and the text is served only to the
 hosts you allow.
 
+**Keyed addresses.** With `storage.address_key` (written by `ctxvault init`),
+an address is an HMAC-SHA256 of the chunk under that key (`cvk_…`) instead of
+a plain SHA-256 (`cv1_…`). Whoever reads the external database cannot
+reproduce an address, so cannot confirm a guess about a paragraph by hashing
+it. Every node that shares contexts (and every bundle import) needs the same
+key; set it before the first context is stored.
+
 ## Limits and safety
 
 `limits.max_body_bytes`, `limits.max_chunks`, `limits.max_concurrent_requests`,

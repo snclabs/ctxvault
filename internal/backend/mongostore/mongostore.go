@@ -321,6 +321,33 @@ func (s *store) Delete(ctx context.Context, ns, id string) (bool, error) {
 	return res.DeletedCount > 0, nil
 }
 
+// Scan streams every document of a namespace with one query.
+func (s *store) Scan(ctx context.Context, ns string, fn func(*model.Manifest) error) error {
+	coll, err := s.contexts(ctx, ns)
+	if err != nil {
+		return err
+	}
+	cur, err := coll.Find(ctx, bson.D{{Key: "ns", Value: ns}}, options.Find().SetSort(bson.D{{Key: "id", Value: 1}}))
+	if err != nil {
+		return err
+	}
+	defer cur.Close(ctx)
+	for cur.Next(ctx) {
+		var d ctxDoc
+		if err := cur.Decode(&d); err != nil {
+			return err
+		}
+		refs, err := chunkmap.FromText(d.Map, d.Bytes)
+		if err != nil {
+			return fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, d.CtxID, err)
+		}
+		if err := fn(&model.Manifest{Head: toHead(&d), Refs: refs}); err != nil {
+			return err
+		}
+	}
+	return cur.Err()
+}
+
 func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.Head, error) {
 	ctx, cancel := backend.Timeout(ctx, s.cfg)
 	defer cancel()

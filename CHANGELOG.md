@@ -13,6 +13,15 @@ their own version numbers (`GET /v1/version`).
   row, document, hash, item or index document. SQL no longer keeps a table of
   chunk rows; DynamoDB no longer splits the list over several items; Redis
   keeps one hash per context.
+- Keyed addresses (`storage.address_key`, `cvk_…`): HMAC-SHA256 under a
+  secret key, so addresses in a mapping database cannot confirm a guessed
+  chunk. Plain addresses stay readable; nodes and bundle imports need the
+  same key, and say so when they do not have it. `ctxvault init` and the
+  Helm chart (`storage.addressKey.existingSecret`) set it up.
+- Lookups read each namespace in one streaming pass on SQL databases, Redis
+  and MongoDB (20,000 contexts in about 130-200 ms), and with 16 requests in
+  flight elsewhere.
+- `limits.max_chunks` defaults to 50,000.
 - Paragraph chunking, now the default for text (`auto`): one chunk per
   paragraph's text, with the whitespace between paragraphs in separate
   chunks, so the same paragraph has the same address in every context,

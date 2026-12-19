@@ -9,7 +9,8 @@ written to a database.
 The chunk map holds, for each chunk in order, its SHA-256 digest and its size
 (offsets are the running sum). Text columns get `cvm1:` followed by the
 binary form in base64url; DynamoDB and Elasticsearch/OpenSearch store the
-binary form. 10,000 chunks take about 360 KB binary or 480 KB as text.
+binary form. 10,000 chunks take about 360 KB binary or 480 KB as text;
+the default limit of 50,000 chunks about 2.4 MB as text.
 `GET /v1/contexts/{ns}/{id}/manifest` shows it decoded.
 
 Every write carries a version (microseconds, increasing). A database keeps the

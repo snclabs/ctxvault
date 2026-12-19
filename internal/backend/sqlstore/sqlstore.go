@@ -458,6 +458,42 @@ func (s *store) Get(ctx context.Context, ns, id string) (*model.Manifest, error)
 	return &model.Manifest{Head: h, Refs: refs}, nil
 }
 
+// Scan streams every record of a namespace with one query.
+func (s *store) Scan(ctx context.Context, ns string, fn func(*model.Manifest) error) error {
+	l, err := s.tablesFor(ctx, ns)
+	if err != nil {
+		return err
+	}
+	q := s.d.quote
+	rows, err := s.db.QueryContext(ctx, "SELECT "+s.cols(fullCols)+" FROM "+s.t(l.Contexts)+" WHERE "+q("ns")+" = "+s.d.ph(1)+" ORDER BY "+q("ctx_id"), ns)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var h model.Head
+		var ctype, labels sql.NullString
+		var chunks int64
+		dest, text := s.d.scanText()
+		if err := rows.Scan(&h.Namespace, &h.ID, &h.Version, &h.Root, &h.Bytes, &chunks, &ctype, &h.Strategy, &h.Node, &labels, &h.CreatedMs, &h.UpdatedMs, dest); err != nil {
+			return err
+		}
+		h.Chunks = int(chunks)
+		h.ContentType = ctype.String
+		if labels.Valid && labels.String != "" {
+			json.Unmarshal([]byte(labels.String), &h.Labels)
+		}
+		refs, err := chunkmap.FromText(text(), h.Bytes)
+		if err != nil {
+			return fmt.Errorf("backend %q: context %s/%s: %w", s.cfg.Name, ns, h.ID, err)
+		}
+		if err := fn(&model.Manifest{Head: h, Refs: refs}); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 func (s *store) List(ctx context.Context, ns, after string, limit int) ([]model.Head, error) {
 	l, err := s.tablesFor(ctx, ns)
 	if err != nil {

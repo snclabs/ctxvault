@@ -34,6 +34,9 @@ data:
       data_dir: /var/lib/ctxvault
       max_bytes: {{ .Values.storage.maxBytes | quote }}
       compression: {{ .Values.storage.compression }}
+      {{- if .Values.storage.addressKey.existingSecret }}
+      address_key_env: CTXVAULT_ADDRESS_KEY
+      {{- end }}
     chunking:
       strategy: {{ .Values.chunking.strategy }}
       target: {{ .Values.chunking.target | quote }}

@@ -4,7 +4,10 @@
 //
 // Binary form (for binary attributes):
 //
-//	"CVM" | format (1) | chunk count (uvarint) | per chunk: SHA-256 digest (32 bytes), size (uvarint)
+//	"CVM" | format | chunk count (uvarint) | per chunk: digest (32 bytes), size (uvarint)
+//
+// Format 1 holds plain (cv1_) addresses, format 2 keyed (cvk_) ones; all
+// addresses of one map are of one kind.
 //
 // Text form (for text columns, keys and documents): "cvm1:" followed by the
 // binary form in unpadded base64url. Offsets are not stored; they are the
@@ -24,9 +27,10 @@ import (
 )
 
 const (
-	magic      = "CVM"
-	format     = 1
-	textPrefix = "cvm1:"
+	magic       = "CVM"
+	formatPlain = 1
+	formatKeyed = 2
+	textPrefix  = "cvm1:"
 )
 
 var b64 = base64.RawURLEncoding
@@ -35,13 +39,21 @@ var b64 = base64.RawURLEncoding
 func Binary(refs []model.ChunkRef) ([]byte, error) {
 	out := make([]byte, 0, 8+len(refs)*36)
 	out = append(out, magic...)
-	out = append(out, format)
+	keyed := len(refs) > 0 && address.Keyed(refs[0].Address)
+	if keyed {
+		out = append(out, formatKeyed)
+	} else {
+		out = append(out, formatPlain)
+	}
 	out = binary.AppendUvarint(out, uint64(len(refs)))
 	var off int64
 	for i, r := range refs {
 		d, ok := address.Digest(r.Address)
 		if !ok {
 			return nil, fmt.Errorf("chunk %d: %q is not an address", i, r.Address)
+		}
+		if address.Keyed(r.Address) != keyed {
+			return nil, fmt.Errorf("chunk %d: plain and keyed addresses in one context", i)
 		}
 		if r.Offset != off || r.Size <= 0 {
 			return nil, fmt.Errorf("chunk %d: offset %d and size %d do not follow the previous chunk", i, r.Offset, r.Size)
@@ -68,8 +80,13 @@ func FromBinary(b []byte, total int64) ([]model.ChunkRef, error) {
 	if len(b) < 4 || string(b[:3]) != magic {
 		return nil, errors.New("not a chunk map")
 	}
-	if b[3] > format {
-		return nil, fmt.Errorf("chunk map format %d is newer than this build reads (%d)", b[3], format)
+	prefix := address.Prefix
+	switch b[3] {
+	case formatPlain:
+	case formatKeyed:
+		prefix = address.KeyedPrefix
+	default:
+		return nil, fmt.Errorf("chunk map format %d is newer than this build reads (%d)", b[3], formatKeyed)
 	}
 	p := b[4:]
 	n, k := binary.Uvarint(p)
@@ -83,7 +100,7 @@ func FromBinary(b []byte, total int64) ([]model.ChunkRef, error) {
 		if len(p) < 33 {
 			return nil, errors.New("chunk map: truncated")
 		}
-		addr := address.FromDigest(p[:32])
+		addr := address.FromDigest(prefix, p[:32])
 		size, k := binary.Uvarint(p[32:])
 		if k <= 0 || size == 0 || size > 1<<40 {
 			return nil, errors.New("chunk map: bad size")

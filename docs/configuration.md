@@ -48,7 +48,7 @@ environment variable) or `*_file` (a file, relative to the configuration).
 | `chunking.min` / `target` / `max` | per strategy | paragraph: one chunk per paragraph, paragraphs over 16 KiB split near 4 KiB; text 512 B / 4 KiB / 16 KiB; cdc 2 / 8 / 64 KiB; fixed 8 KiB |
 | `chunking.allow_client_override` | `true` | Clients may pass `strategy`, `min`, `target`, `max` |
 | `limits.max_body_bytes` | 64MiB | Largest context |
-| `limits.max_chunks` | 10000 | Most chunks in one context |
+| `limits.max_chunks` | 50000 | Most chunks in one context. 50,000 chunks make a 2.4 MB address map, which every kind holds except DynamoDB (about 10,800 per item; a larger context is refused there with a message) |
 | `limits.max_concurrent_requests` | 256 | More wait up to 2 s, then 503 |
 | `limits.max_list` | 1000 | Largest list page |
 | `mapping.write_policy` | `all` | `all`, `primary` (first database), `any` |

@@ -181,6 +181,13 @@ type Storage struct {
 	MaxBytes    Size   `json:"max_bytes"`
 	Compression string `json:"compression"`
 	Sync        bool   `json:"sync"`
+	// AddressKey makes chunk addresses keyed (HMAC-SHA256): an address seen
+	// in a mapping database cannot be reproduced, or a guessed paragraph
+	// confirmed, without the key. Every node sharing contexts needs the same key.
+	AddressKey      string `json:"address_key"`
+	AddressKeyEnv   string `json:"address_key_env"`
+	AddressKeyFile  string `json:"address_key_file"`
+	AddressKeyValue string `json:"-"`
 }
 
 type Chunking struct {
@@ -270,7 +277,7 @@ func Default() *Config {
 		Auth:     Auth{Required: true},
 		Storage:  Storage{DataDir: "data", Compression: "auto", Sync: true},
 		Chunking: Chunking{Strategy: "auto", AllowClientOverride: true},
-		Limits:   Limits{MaxBodyBytes: 64 << 20, MaxChunks: 10000, MaxConcurrentRequests: 256, MaxList: 1000},
+		Limits:   Limits{MaxBodyBytes: 64 << 20, MaxChunks: 50000, MaxConcurrentRequests: 256, MaxList: 1000},
 		Mapping:  Mapping{WritePolicy: "all", StartupWait: Duration(60 * time.Second)},
 		Peers:    Peers{Timeout: Duration(30 * time.Second), ReplicateOnRead: true},
 		GC:       GC{Grace: Duration(time.Hour)},
@@ -495,6 +502,13 @@ func (c *Config) Check(kindOK func(string) bool) []Finding {
 	}
 	if c.Storage.DataDir == "" {
 		add("storage.data_dir", "is required")
+	}
+	if v, err := secret(c, c.Storage.AddressKey, c.Storage.AddressKeyEnv, c.Storage.AddressKeyFile, "storage.address_key"); err != nil {
+		add("storage", "%v", err)
+	} else if v != "" && len(v) < 32 {
+		add("storage.address_key", "use at least 32 characters (`ctxvault token` makes a suitable one)")
+	} else {
+		c.Storage.AddressKeyValue = v
 	}
 	switch c.Storage.Compression {
 	case "auto", "none", "deflate":

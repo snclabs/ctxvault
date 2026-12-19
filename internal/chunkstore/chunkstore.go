@@ -55,6 +55,9 @@ type Options struct {
 	MaxBytes    int64  // 0 = unlimited; counts bytes on disk
 	Compression string // auto (default), none, deflate
 	Sync        bool   // fsync files and directories (default true in config)
+	// AddressKey, when set, makes new chunks get keyed addresses
+	// (HMAC-SHA256); chunks with plain addresses stay readable.
+	AddressKey []byte
 }
 
 // Store is a local content-addressed chunk store. It is safe for concurrent use.
@@ -65,6 +68,7 @@ type Store struct {
 	count atomic.Int64
 	seq   atomic.Uint64
 	mu    sync.Mutex // serializes capacity reservation
+	addr  *address.Addresser
 }
 
 // Stats summarizes a store.
@@ -89,7 +93,7 @@ func Open(dir string, opt Options) (*Store, error) {
 			return nil, fmt.Errorf("chunk store: %w", err)
 		}
 	}
-	s := &Store{dir: dir, opt: opt}
+	s := &Store{dir: dir, opt: opt, addr: address.New(opt.AddressKey)}
 	// Leftovers of interrupted writes.
 	if ents, err := os.ReadDir(filepath.Join(dir, "tmp")); err == nil {
 		for _, e := range ents {
@@ -106,6 +110,9 @@ func Open(dir string, opt Options) (*Store, error) {
 	}
 	return s, nil
 }
+
+// Addresser returns how this store makes and checks addresses.
+func (s *Store) Addresser() *address.Addresser { return s.addr }
 
 // Dir returns the store directory.
 func (s *Store) Dir() string { return s.dir }
@@ -131,14 +138,14 @@ func (s *Store) Has(addr string) bool {
 // Put stores data and returns its address. created is false when the chunk
 // was already stored.
 func (s *Store) Put(data []byte) (addr string, created bool, err error) {
-	addr = address.Of(data)
+	addr = s.addr.Of(data)
 	created, err = s.put(addr, data)
 	return addr, created, err
 }
 
 // PutAddr stores data under addr after checking that addr is its address.
 func (s *Store) PutAddr(addr string, data []byte) (created bool, err error) {
-	if address.Of(data) != addr {
+	if !s.addr.Verify(addr, data) {
 		return false, ErrCorrupt
 	}
 	created, err = s.put(addr, data)
@@ -251,7 +258,7 @@ func (s *Store) Get(addr string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, addr, err)
 	}
-	if address.Of(data) != addr {
+	if !s.addr.Verify(addr, data) {
 		return nil, fmt.Errorf("%w: %s", ErrCorrupt, addr)
 	}
 	return data, nil

@@ -11,6 +11,9 @@ claimed about it.
 | One record per context: one row for contexts of 1, 1,201 and 10,000 chunks, no chunk-row table, 10,000-chunk map under 500 KB; chunk map encoding round trip and rejection of damaged maps; schema-1 database refused | PASS | test-databases.log |
 | Lookup with any overlap: one shared address returns the context, several queried addresses return every context sharing any of them, across namespaces or limited to some, by content, by one address, none when nothing is shared, refusal of a malformed address — SQLite, PostgreSQL 18, MariaDB 11.8, Redis 8 | PASS | test-databases.log |
 | Chunk store holds only address-named chunk files and the node id; a SQLite mapping file inside it is refused | PASS | test-databases.log |
+| Keyed addresses: keyed and plain addresses verify only as they should; nodes with the same key share chunks, a node with another key is refused; bundles import with the same key and are refused, with a message, without it; lookup by content works with keyed addresses | PASS | test-databases.log |
+| A 50,000-chunk context (the default limit) round-trips as one record — SQLite, PostgreSQL 18, MariaDB 11.8, Redis 8 | PASS | test-databases.log |
+| Lookup over 20,000 contexts: 128-198 ms with one streaming pass | PASS | lookup-scale.md |
 | Related contexts: paragraph chunks align across documents with different surroundings; a never-stored context as the query returns every stored context sharing a paragraph, with content; related contexts of stored ones exclude themselves; a context stored with the earlier text strategy is still found — SQLite, PostgreSQL 18, MariaDB 11.8, Redis 8 | PASS | test-databases.log |
 | Backend contract, shared and per-namespace layouts: SQLite | PASS | test-databases.log |
 | Backend contract: PostgreSQL 18.7 | PASS | test-databases.log |

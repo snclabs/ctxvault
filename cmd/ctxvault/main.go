@@ -309,6 +309,7 @@ func initCmd(args []string) error {
 		"secrets/admin.token": newToken() + "\n",
 		"secrets/app.token":   newToken() + "\n",
 		"secrets/peer.token":  newToken() + "\n",
+		"secrets/address.key": newToken() + newToken() + "\n",
 		"secrets/dsn":         *dsn + "\n",
 	}
 	for name := range files {
@@ -387,6 +388,10 @@ storage:
   max_bytes: 0            # 0 = no limit; e.g. 50GiB
   compression: auto
   sync: true
+  # Keyed addresses: an address in the mapping database cannot be reproduced
+  # (or a guessed paragraph confirmed) without this key. Set it before the
+  # first context is stored; every node sharing contexts needs the same key.
+  address_key_file: secrets/address.key
 
 chunking:
   strategy: auto          # auto, text, cdc, fixed
@@ -395,7 +400,7 @@ chunking:
 
 limits:
   max_body_bytes: 64MiB
-  max_chunks: 10000
+  max_chunks: 50000       # a paragraph and the blank lines after it are two chunks
   max_concurrent_requests: 256
   max_list: 1000
 

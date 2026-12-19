@@ -212,6 +212,9 @@ func Import(ctx context.Context, v *vault.Vault, r io.Reader) (*ImportReport, er
 			}
 			created, err := v.Store().PutAddr(addr, data)
 			if err != nil {
+				if address.Keyed(addr) {
+					return rep, fmt.Errorf("chunk %s: %w (the bundle has keyed addresses: this node needs the same storage.address_key as the source)", addr, err)
+				}
 				return rep, fmt.Errorf("chunk %s: %w", addr, err)
 			}
 			rep.Chunks++

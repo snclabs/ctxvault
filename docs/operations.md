@@ -42,6 +42,10 @@ ctxvault import --in vault.cvb                      # on the new machine, throug
 ctxvault import --config ctxvault.yaml --in vault.cvb    # or directly, before its server starts
 ```
 
+With keyed addresses (`storage.address_key`) the target needs the same key
+as the source: copy the key file along with the bundle or the data
+directory. An import under another key is refused with a message saying so.
+
 On import every chunk is checked against its address, and every context
 against its root address, before its address map is recorded; a damaged
 bundle is refused (chunks it had already stored stay unreferenced and are

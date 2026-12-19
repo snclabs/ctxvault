@@ -208,6 +208,18 @@ func runContract(t *testing.T, cfg backend.Config) {
 		t.Fatalf("list after delete: %s", ids(heads))
 	}
 
+	// The largest context the default limit allows: 50,000 chunks in one record.
+	if cfg.Kind != "dynamodb" {
+		big := manifest(ns2, "big", v1.Version, 50000, "big")
+		if err := b.Put(ctx, big); err != nil {
+			t.Fatalf("50,000-chunk context: %v", err)
+		}
+		got, err := b.Get(ctx, ns2, "big")
+		if err != nil || len(got.Refs) != 50000 || got.Refs[49999] != big.Refs[49999] {
+			t.Fatalf("50,000-chunk context read back: %v", err)
+		}
+	}
+
 	// Node registry.
 	if err := b.RegisterNode(ctx, model.Node{ID: "node-a", URL: "http://a:8080", UpdatedMs: 1}); err != nil {
 		t.Fatal(err)
