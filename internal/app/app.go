@@ -12,11 +12,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/snclabs/ctxvault/internal/access"
 	"github.com/snclabs/ctxvault/internal/api"
 	"github.com/snclabs/ctxvault/internal/backend"
 	"github.com/snclabs/ctxvault/internal/chunkstore"
@@ -206,6 +208,16 @@ func Start(ctx context.Context, c *config.Config, log *slog.Logger) (*Server, er
 	if err != nil {
 		return nil, err
 	}
+	// The allow list: host names are resolved now and again at the
+	// configured interval.
+	acl, err := access.Parse(c.Server.Access.Allow, c.Server.Access.TrustedProxies, nil, log)
+	if err != nil {
+		for _, b := range backends {
+			b.Close()
+		}
+		return nil, fmt.Errorf("server.access: %w", err)
+	}
+	acl.Refresh(ctx)
 	// Bind the listeners first, so that the advertised URL carries the port
 	// actually bound (port 0 picks a free one).
 	var httpsLn, httpLn net.Listener
@@ -268,7 +280,7 @@ func Start(ctx context.Context, c *config.Config, log *slog.Logger) (*Server, er
 	}
 	h := api.New(v, api.Options{AuthRequired: c.Auth.Required, Tokens: tokens, MaxBodyBytes: int64(c.Limits.MaxBodyBytes),
 		MaxConcurrent: c.Limits.MaxConcurrentRequests, MaxList: c.Limits.MaxList, AllowClientChunking: c.Chunking.AllowClientOverride,
-		WritePolicy: c.Mapping.WritePolicy, Logger: log, Metrics: reg})
+		WritePolicy: c.Mapping.WritePolicy, Access: acl, HealthFromAnywhere: c.Server.Access.HealthFromAnywhere, Logger: log, Metrics: reg})
 
 	bg, stop := context.WithCancel(context.Background())
 	s := &Server{Vault: v, Handler: h, backends: backends, log: log, cfg: c, stop: stop}
@@ -276,6 +288,21 @@ func Start(ctx context.Context, c *config.Config, log *slog.Logger) (*Server, er
 		return &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: c.Server.ReadTimeout.D(),
 			WriteTimeout: c.Server.WriteTimeout.D(), IdleTimeout: c.Server.IdleTimeout.D(), MaxHeaderBytes: 1 << 20,
 			ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn)}
+	}
+	// Without a proxy in front and without health checks from elsewhere,
+	// refuse connections from other addresses before reading anything
+	// (before the TLS handshake on HTTPS). The handler checks again.
+	if !acl.Open() && !acl.HasProxies() && !c.Server.Access.HealthFromAnywhere {
+		denied := func(a netip.Addr) {
+			reg.Inc("ctxvault_access_denied_total", "Requests and connections refused by the allow list.", 1, "where", "connection")
+			log.Warn("connection from an address that is not allowed", "client", a.String())
+		}
+		if httpsLn != nil {
+			httpsLn = acl.Listener(httpsLn, denied)
+		}
+		if httpLn != nil {
+			httpLn = acl.Listener(httpLn, denied)
+		}
 	}
 	if httpsLn != nil {
 		srv := newSrv(h)
@@ -294,6 +321,15 @@ func Start(ctx context.Context, c *config.Config, log *slog.Logger) (*Server, er
 	// Register this node now and keep the registration fresh.
 	v.Register(ctx)
 	s.every(bg, time.Minute, func(ctx context.Context) { v.Register(ctx) })
+	if !acl.Open() {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			acl.Run(bg, c.Server.Access.Refresh.D())
+		}()
+		log.Info("access limited to allowed addresses", "entries", len(c.Server.Access.Allow), "hosts", acl.Hosts(),
+			"trusted_proxies", len(c.Server.Access.TrustedProxies), "health_from_anywhere", c.Server.Access.HealthFromAnywhere)
+	}
 	if iv := c.GC.Interval.D(); iv > 0 {
 		s.every(bg, iv, func(ctx context.Context) {
 			rep, err := v.GC(ctx, false)

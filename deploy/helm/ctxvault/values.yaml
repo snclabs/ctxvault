@@ -41,6 +41,15 @@ auth:
   existingSecret: ""
 
 server:
+  # Client addresses allowed to use the API: IPs, CIDR ranges, host names.
+  # Empty = any address (tokens are still required). With several replicas,
+  # include the pod network so replicas can fetch each other's chunks.
+  # Probes reach /healthz and /readyz regardless (healthFromAnywhere).
+  access:
+    allow: []            # e.g. ["10.20.0.0/16", "app1.corp.internal"]
+    trustedProxies: []   # ingress controller addresses, to use X-Forwarded-For
+    refresh: 60s
+    healthFromAnywhere: true
   # HTTPS: name a kubernetes.io/tls Secret (for example from cert-manager).
   tls:
     secretName: ""

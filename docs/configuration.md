@@ -27,6 +27,10 @@ environment variable) or `*_file` (a file, relative to the configuration).
 |---|---|---|
 | `node.id` | kept in `<data_dir>/node.id` | Identity of this node in the mapping databases; generated once and reused on every start |
 | `node.advertise_url` | the bound HTTPS or HTTP address | How other nodes reach this one to fetch chunks |
+| `server.access.allow` | `[]` (any address) | Client IP addresses, CIDR ranges and host names allowed to use the server; everything else gets 403, before authentication |
+| `server.access.trusted_proxies` | `[]` | IPs or CIDR ranges of reverse proxies; only for them is `X-Forwarded-For` used to find the client |
+| `server.access.refresh` | 60s | Host names on the list are resolved again at this interval; a failed lookup keeps the previous addresses |
+| `server.access.health_from_anywhere` | `true` | `/healthz` and `/readyz` answer any address (for probes). When `false` and no proxy is trusted, other addresses are refused at the connection, before the TLS handshake |
 | `server.http.listen` | `127.0.0.1:8080` | `""` turns plain HTTP off |
 | `server.https.listen` | `""` | e.g. `:8443`; needs `cert_file` and `key_file` |
 | `server.https.client_ca_file` | `""` | Require client certificates signed by this CA |

@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/snclabs/ctxvault/internal/access"
 	"github.com/snclabs/ctxvault/internal/address"
 	"github.com/snclabs/ctxvault/internal/backend"
 	"github.com/snclabs/ctxvault/internal/chunker"
@@ -63,8 +64,11 @@ type Options struct {
 	MaxList             int
 	AllowClientChunking bool
 	WritePolicy         string // readiness follows it: all, primary or any
-	Logger              *slog.Logger
-	Metrics             *metrics.Registry
+	// Access, when not open, admits only listed client addresses.
+	Access             *access.List
+	HealthFromAnywhere bool
+	Logger             *slog.Logger
+	Metrics            *metrics.Registry
 }
 
 // Server is the HTTP handler.
@@ -122,8 +126,20 @@ func (s *Server) routes() {
 	})
 }
 
-// ServeHTTP implements http.Handler.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+// ServeHTTP implements http.Handler. The client address is checked against
+// the allow list before anything else, including authentication.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.opt.Access.Open() && !(s.opt.HealthFromAnywhere && (r.URL.Path == "/healthz" || r.URL.Path == "/readyz")) {
+		client, ok := s.opt.Access.Client(r)
+		if !ok || !s.opt.Access.Allowed(client) {
+			s.m.Inc("ctxvault_access_denied_total", "Requests and connections refused by the allow list.", 1, "where", "request")
+			s.log.Warn("request from an address that is not allowed", "client", client.String(), "remote", r.RemoteAddr, "path", r.URL.Path)
+			writeErr(w, http.StatusForbidden, "forbidden_source", "this address is not allowed to use this server (server.access.allow)")
+			return
+		}
+	}
+	s.mux.ServeHTTP(w, r)
+}
 
 type principal struct{ name, role string }
 

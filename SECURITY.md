@@ -9,6 +9,11 @@ Report vulnerabilities privately through GitHub's "Report a vulnerability"
 
 - **Authentication**: bearer tokens of at least 16 characters, compared in
   constant time; roles read < write < admin. `auth.required` is on by default.
+- **Network access**: `server.access.allow` admits only the listed IP
+  addresses, CIDR ranges and host names (host names are re-resolved); other
+  clients are refused before authentication, or at the connection when
+  health checks are not exempt. `X-Forwarded-For` is used only from
+  `trusted_proxies`, so a client cannot claim an allowed address.
 - **Transport**: HTTPS with TLS 1.2 or 1.3 only; optional client certificates
   (`server.https.client_ca_file`); certificates are re-read when the files
   change. Database connections use the TLS settings of each DSN or `tls:`.

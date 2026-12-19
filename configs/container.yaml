@@ -9,6 +9,9 @@
 # With no override the mapping lives in SQLite inside the data volume.
 config_version: 1
 server:
+  # CTXVAULT_SERVER__ACCESS__ALLOW__0=10.20.0.0/16, __1=app1.internal, ...
+  access:
+    allow: []
   http:
     listen: "0.0.0.0:8080"
 auth:

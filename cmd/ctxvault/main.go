@@ -335,6 +335,14 @@ node:
   advertise_url: ""
 
 server:
+  # Who may connect. Empty = any address (tokens are still required).
+  # IP addresses, CIDR ranges and host names; host names are resolved again
+  # every refresh interval. Other CtxVault nodes must be listed too.
+  access:
+    allow: []             # e.g. ["10.0.4.21", "10.20.0.0/16", "app1.internal"]
+    trusted_proxies: []   # load balancers whose X-Forwarded-For is believed
+    refresh: 60s
+    health_from_anywhere: true   # /healthz and /readyz stay reachable for probes
   http:
     listen: "127.0.0.1:8080"
   https:

@@ -122,6 +122,26 @@ suffix so they stay distinct. With `auto_create: true` (the default) missing
 objects are created at start; an object with the same name that CtxVault did
 not create is refused rather than written to.
 
+## Only the hosts you name
+
+```yaml
+server:
+  access:
+    allow: ["10.20.0.0/16", "10.0.4.21", "app1.corp.internal"]
+    trusted_proxies: ["10.0.0.10"]     # your load balancer, if any
+```
+
+Requests from any other address are refused with 403 before a token is even
+looked at; host names are resolved again every minute. Behind a load balancer
+the client address is read from `X-Forwarded-For` only when the connection
+comes from a listed proxy, so it cannot be forged. With
+`health_from_anywhere: false`, connections from other addresses are closed
+before the TLS handshake.
+
+Together with addresses-only mapping this keeps the content private: the
+external database never holds the text, and the text is served only to the
+hosts you allow.
+
 ## Limits and safety
 
 `limits.max_body_bytes`, `limits.max_chunks`, `limits.max_concurrent_requests`,

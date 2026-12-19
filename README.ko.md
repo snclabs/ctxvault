@@ -118,6 +118,24 @@ docker build --build-arg DRIVER_VERSIONS="postgres=v5.12.0" .
 시작할 때 없는 객체를 만들고, 같은 이름이라도 CtxVault가 만들지 않은 객체에는 쓰지
 않고 거부합니다.
 
+## 지정한 호스트만 접근
+
+```yaml
+server:
+  access:
+    allow: ["10.20.0.0/16", "10.0.4.21", "app1.corp.internal"]
+    trusted_proxies: ["10.0.0.10"]     # 로드밸런서가 있다면 그 주소
+```
+
+목록에 없는 주소에서 온 요청은 토큰을 확인하기도 전에 403으로 거부합니다. 호스트
+이름은 1분마다 다시 조회합니다. 로드밸런서 뒤에서는 연결이 등록된 프록시에서 왔을
+때만 `X-Forwarded-For`로 클라이언트 주소를 판단하므로 주소를 속일 수 없습니다.
+`health_from_anywhere: false`로 두면 다른 주소의 연결은 TLS 핸드셰이크 전에
+끊습니다.
+
+주소만 저장하는 매핑과 함께 쓰면 내용이 비공개로 유지됩니다. 외부 DB에는 본문이
+없고, 본문은 허용한 호스트에게만 전달됩니다.
+
 ## 자원 제한과 보안
 
 `limits.max_body_bytes`, `limits.max_chunks`, `limits.max_concurrent_requests`,

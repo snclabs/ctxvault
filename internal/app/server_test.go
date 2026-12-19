@@ -338,3 +338,62 @@ func TestLimits(t *testing.T) {
 		t.Fatalf("missing: %d", resp.StatusCode)
 	}
 }
+
+// Only allowed client addresses reach the API; health checks may come from
+// anywhere unless that is turned off, in which case other addresses are
+// refused at the connection.
+func TestAccessAllowList(t *testing.T) {
+	dir := t.TempDir()
+	mk := func(allow, proxies []string, healthAnywhere bool) *node {
+		c := newConfig(t, filepath.Join(dir, "data"), filepath.Join(dir, "m.db"))
+		c.Server.Access.Allow, c.Server.Access.TrustedProxies, c.Server.Access.HealthFromAnywhere = allow, proxies, healthAnywhere
+		if fs := c.Check(KindOK); len(fs) > 0 {
+			t.Fatal(fs)
+		}
+		return start(t, c)
+	}
+
+	// The test client is 127.0.0.1, which is not on this list.
+	n := mk([]string{"10.9.9.9", "192.0.2.0/24"}, nil, true)
+	resp, data := n.req("GET", "/v1/contexts/demo", adminTok, nil)
+	if resp.StatusCode != 403 || !strings.Contains(string(data), "forbidden_source") {
+		t.Fatalf("unlisted client: %d %s", resp.StatusCode, data)
+	}
+	if resp, _ := n.req("GET", "/healthz", "", nil); resp.StatusCode != 200 {
+		t.Fatalf("health check from anywhere: %d", resp.StatusCode)
+	}
+	n.stop()
+
+	// A host name on the list: localhost resolves to the loopback address.
+	n = mk([]string{"localhost"}, nil, true)
+	if resp, data := n.req("PUT", "/v1/contexts/demo/by-host", writeTok, []byte("allowed by host name")); resp.StatusCode != 201 {
+		t.Fatalf("client allowed by host name: %d %s", resp.StatusCode, data)
+	}
+	n.stop()
+
+	// Behind a trusted proxy (here: loopback) the forwarded address decides.
+	n = mk([]string{"203.0.113.7"}, []string{"127.0.0.1"}, true)
+	if resp, _ := n.req("GET", "/v1/contexts/demo", readTok, nil, "X-Forwarded-For", "203.0.113.7"); resp.StatusCode != 200 {
+		t.Fatalf("forwarded allowed client: %d", resp.StatusCode)
+	}
+	if resp, _ := n.req("GET", "/v1/contexts/demo", readTok, nil, "X-Forwarded-For", "198.51.100.1"); resp.StatusCode != 403 {
+		t.Fatalf("forwarded other client: %d", resp.StatusCode)
+	}
+	n.stop()
+
+	// Without a proxy, a forged header does not help.
+	n = mk([]string{"203.0.113.7"}, nil, true)
+	if resp, _ := n.req("GET", "/v1/contexts/demo", readTok, nil, "X-Forwarded-For", "203.0.113.7"); resp.StatusCode != 403 {
+		t.Fatalf("forged X-Forwarded-For was believed: %d", resp.StatusCode)
+	}
+	n.stop()
+
+	// Health checks not exempt: an unlisted address is refused at the
+	// connection, before any byte is read.
+	n = mk([]string{"10.9.9.9"}, nil, false)
+	defer n.stop()
+	_, err := (&http.Client{Timeout: 3 * time.Second}).Get(n.base + "/healthz")
+	if err == nil {
+		t.Fatal("a connection from an unlisted address was served")
+	}
+}

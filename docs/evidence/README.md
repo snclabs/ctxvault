@@ -15,6 +15,7 @@ claimed about it.
 | 16 concurrent writers × 5 replacements of one context: SQLite, PostgreSQL, MariaDB, Redis | PASS | test-databases.log |
 | HTTP API end to end: auth roles, range, ETag, dedup, listing, restart (same node id, chunks, addresses, bytes), second node fetching and replicating chunks, delete, GC keeping shared chunks | PASS | test-databases.log |
 | HTTP and HTTPS together, redirect, readiness, metrics; size and chunk limits | PASS | test-databases.log |
+| Network allow list: IPs, CIDR, IPv6, host names (re-resolved, kept on DNS failure), trusted proxies, forged X-Forwarded-For ignored, refusal at the connection | PASS | test-databases.log |
 | Every test under the race detector, with the real databases | PASS | race.log |
 | Real binary: init, serve, CLI put/get/ls/rm/gc, process restart keeps node id, 48 chunk files, addresses and bytes | PASS | smoke-linux.log |
 | Cross-builds: linux, darwin, windows × amd64, arm64 (no C compiler) | PASS | cross-build.log |

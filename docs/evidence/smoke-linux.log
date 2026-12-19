@@ -1,4 +1,4 @@
-{"time":"2026-12-19T12:27:13.060718014+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"chunks":"ctxvault_chunks","contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
+{"time":"2026-12-19T12:54:43.495068194+09:00","level":"INFO","msg":"mapping database ready","backend":"main","kind":"sqlite","layout":{"chunks":"ctxvault_chunks","contexts":"ctxvault_contexts","meta":"ctxvault_meta","nodes":"ctxvault_nodes"}}
 ok    stored bytes read back unchanged
 ok    node id unchanged after restart
 ok    chunk files unchanged after restart (48)

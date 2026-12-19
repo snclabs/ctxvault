@@ -7,6 +7,11 @@ data:
   ctxvault.yaml: |
     config_version: 1
     server:
+      access:
+        allow: {{ toJson .Values.server.access.allow }}
+        trusted_proxies: {{ toJson .Values.server.access.trustedProxies }}
+        refresh: {{ .Values.server.access.refresh }}
+        health_from_anywhere: {{ .Values.server.access.healthFromAnywhere }}
       http:
         listen: "0.0.0.0:8080"
       {{- if .Values.server.tls.secretName }}

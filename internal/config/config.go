@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/snclabs/ctxvault/internal/access"
 	"github.com/snclabs/ctxvault/internal/chunker"
 	"github.com/snclabs/ctxvault/internal/yamlite"
 )
@@ -142,7 +143,16 @@ type HTTPS struct {
 	MinVersion   string `json:"min_version"`
 }
 
+// Access limits which client addresses may reach the server.
+type Access struct {
+	Allow              []string `json:"allow"`           // IPs, CIDR ranges, host names; empty = any address
+	TrustedProxies     []string `json:"trusted_proxies"` // proxies whose X-Forwarded-For is believed
+	Refresh            Duration `json:"refresh"`         // how often host names are resolved again
+	HealthFromAnywhere bool     `json:"health_from_anywhere"`
+}
+
 type Server struct {
+	Access              Access   `json:"access"`
 	HTTP                Listener `json:"http"`
 	HTTPS               HTTPS    `json:"https"`
 	RedirectHTTPToHTTPS bool     `json:"redirect_http_to_https"`
@@ -250,6 +260,7 @@ func Default() *Config {
 	return &Config{
 		ConfigVersion: 1,
 		Server: Server{
+			Access:       Access{Refresh: Duration(time.Minute), HealthFromAnywhere: true},
 			HTTP:         Listener{Listen: "127.0.0.1:8080"},
 			HTTPS:        HTTPS{MinVersion: "1.2"},
 			ReadTimeout:  Duration(60 * time.Second),
@@ -449,6 +460,12 @@ func (c *Config) Check(kindOK func(string) bool) []Finding {
 		if v := c.Server.HTTPS.MinVersion; v != "1.2" && v != "1.3" {
 			add("server.https.min_version", "use 1.2 or 1.3")
 		}
+	}
+	if _, err := access.Parse(c.Server.Access.Allow, c.Server.Access.TrustedProxies, nil, nil); err != nil {
+		add("server.access", "%v", err)
+	}
+	if len(c.Server.Access.Allow) > 0 && c.Server.Access.Refresh < Duration(time.Second) {
+		add("server.access.refresh", "use at least 1s")
 	}
 	if c.Server.RedirectHTTPToHTTPS && (c.Server.HTTPS.Listen == "" || c.Server.HTTP.Listen == "") {
 		add("server.redirect_http_to_https", "needs both http.listen and https.listen")

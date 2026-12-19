@@ -18,6 +18,9 @@ First release.
   shared or per-namespace layout, automatic creation, refusal of foreign
   objects and newer schemas; newest-version-wins writes.
 - Write policies `all`, `primary`, `any`; several databases at once.
+- Network allow list (`server.access`): IP addresses, CIDR ranges and host
+  names (re-resolved), trusted proxies for `X-Forwarded-For`, refusal at the
+  connection when health checks are not exempt.
 - HTTP and HTTPS (TLS 1.2/1.3, client certificates, certificate reload),
   bearer tokens with read/write/admin roles, range reads and ETags.
 - Several nodes: chunks fetched from the writing node by address, verified,
