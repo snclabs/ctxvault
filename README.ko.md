@@ -2,7 +2,7 @@
 
 **컨텍스트를 조각으로 나눠 로컬에 저장하고, 주소만 쓰고 계신 DB에 매핑하는 저장소입니다.**
 
-[English](README.md)
+[웹사이트](https://snclabs.github.io/ctxvault/) · [English](README.md)
 
 CtxVault는 컨텍스트(프롬프트, 문서, 대화 기록, 그 밖의 모든 바이트)를 조각으로
 나누어 각 조각을 내용 주소로 로컬 디스크에 저장하고, DB에는 **주소**만
