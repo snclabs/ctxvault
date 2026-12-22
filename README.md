@@ -2,7 +2,7 @@
 
 **Context chunk store with address mapping in the database you already run.**
 
-[한국어](README.ko.md)
+[Website](https://snclabs.github.io/ctxvault/) · [한국어](README.ko.md)
 
 CtxVault splits a context (a prompt, a document, a conversation log, any
 bytes) into chunks, keeps every chunk on the local disk under its content
